@@ -1,6 +1,6 @@
 use crate::config::Config;
 use crate::errors::RustormyError;
-use crate::models::{Location, Weather};
+use crate::models::{Location, Provider, Weather};
 use enum_dispatch::enum_dispatch;
 use reqwest::blocking::Client;
 
@@ -10,6 +10,9 @@ pub trait GetWeather {
 }
 
 pub trait LookUpCity {
+    /// Provider whose geocoding API `lookup_city` calls; part of the cache key
+    const GEOCODER: Provider;
+
     fn lookup_city(&self, client: &Client, config: &Config) -> Result<Location, RustormyError>;
 
     fn get_location(&self, client: &Client, config: &Config) -> Result<Location, RustormyError> {
@@ -30,16 +33,23 @@ pub trait LookUpCity {
         config: &Config,
     ) -> Result<Location, RustormyError> {
         let city = config.city().ok_or(RustormyError::NoLocationProvided)?;
-        if config.use_geocoding_cache() {
-            let cached_location =
-                crate::cache::GeocodingCache::user()?.get(city, config.language())?;
-            if let Some(location) = cached_location {
-                return Ok(location);
-            }
+        // The cache is an optimization: any failure in it must not fail the lookup
+        let cache = if config.use_geocoding_cache() {
+            crate::cache::GeocodingCache::user()
+                .inspect_err(|e| crate::warn!("geocoding cache unavailable: {e}"))
+                .ok()
+        } else {
+            None
+        };
+        if let Some(location) = cache
+            .as_ref()
+            .and_then(|cache| cache.get(Self::GEOCODER, city, config.language()))
+        {
+            return Ok(location);
         }
         let location = self.lookup_city(client, config)?;
-        if config.use_geocoding_cache() {
-            crate::cache::GeocodingCache::user()?.put(city, config.language(), &location)?;
+        if let Some(cache) = &cache {
+            cache.put(Self::GEOCODER, city, config.language(), &location);
         }
         Ok(location)
     }

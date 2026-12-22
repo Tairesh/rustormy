@@ -17,6 +17,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - With both `city` and coordinates in the config file, WeatherAPI, WorldWeatherOnline and Tomorrow.io query the
   coordinates, like the other providers. They used to query the city name.
 - A `lat` without `lon`, or a `lon` without `lat`, is a configuration error. It used to be ignored when `city` was set.
+- The geocoding cache can no longer fail the weather request. With a corrupted cache entry or an unwritable cache
+  directory, rustormy logs a warning and asks the geocoder instead. A city name containing `/` used to fail the
+  request and is now cached like any other. Two rustormy processes writing the same entry at once can't leave it
+  half-written. Entries are also keyed by the geocoding provider, so cities cached by older versions are looked up
+  once more.
 
 ## [0.5.4] - 2026-12-22
 

@@ -49,6 +49,8 @@ impl GeocodingApiResponseData {
 }
 
 impl LookUpCity for WeatherBit {
+    const GEOCODER: Provider = Provider::WeatherBit;
+
     fn lookup_city(
         &self,
         client: &reqwest::blocking::Client,

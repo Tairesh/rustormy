@@ -199,6 +199,8 @@ impl<'a> WeatherAPIRequest<'a> {
 }
 
 impl LookUpCity for OpenWeatherMap {
+    const GEOCODER: Provider = Provider::OpenWeatherMap;
+
     fn lookup_city(&self, client: &Client, config: &Config) -> Result<Location, RustormyError> {
         let city = config.city().ok_or(RustormyError::NoLocationProvided)?;
 

@@ -3,7 +3,7 @@ use crate::weather::{LookUpCity, tools};
 use crate::{
     config::{Cli, Config},
     errors::RustormyError,
-    models::{Units, Weather, WeatherConditionIcon},
+    models::{Provider, Units, Weather, WeatherConditionIcon},
     weather::GetWeather,
 };
 use clap::Parser;
@@ -49,6 +49,9 @@ impl TestProvider {
 }
 
 impl LookUpCity for TestProvider {
+    // Any provider: tests never reach the user geocoding cache
+    const GEOCODER: Provider = Provider::OpenMeteo;
+
     fn lookup_city(&self, _client: &Client, config: &Config) -> Result<Location, RustormyError> {
         let city = config.city().ok_or(RustormyError::NoLocationProvided)?;
         if city == "NonexistentCity" {
