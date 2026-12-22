@@ -89,14 +89,16 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mock_server::{MockServer, local_client};
     use crate::tests::sample_weather;
+    use clap::Parser;
     use std::collections::VecDeque;
 
     fn app(providers: &[Provider]) -> App {
         let mut config = Config::default();
         config.set_providers(providers.to_vec());
         App {
-            client: Client::new(),
+            client: local_client(),
             formatter: WeatherFormatter::new(&config),
             config,
         }
@@ -234,5 +236,238 @@ mod tests {
                 "No weather providers configured"
             ))
         ));
+    }
+
+    const OK: &str = "200 OK";
+    const PROVIDERS: [Provider; 7] = [
+        Provider::OpenMeteo,
+        Provider::OpenWeatherMap,
+        Provider::WorldWeatherOnline,
+        Provider::WeatherApi,
+        Provider::WeatherBit,
+        Provider::TomorrowIo,
+        Provider::Yr,
+    ];
+
+    macro_rules! fixture {
+        ($name:literal) => {
+            include_str!(concat!("../tests/data/", $name, ".json"))
+        };
+    }
+
+    /// App whose providers and `OpenUV` all live on `server`.
+    fn mock_app(server: &MockServer, providers: &[Provider], location: &[&str]) -> App {
+        let args = ["rustormy"].iter().chain(location);
+        let mut config = Config::default().with_cli(Cli::parse_from(args)).unwrap();
+        config.set_providers(providers.to_vec());
+        config.set_endpoints_base(server.url());
+        App {
+            client: local_client(),
+            formatter: WeatherFormatter::new(&config),
+            config,
+        }
+    }
+
+    /// Endpoint paths and fixtures of a lookup by city, and the resulting temperature.
+    fn city_exchange(provider: Provider) -> (Vec<(&'static str, &'static str)>, f64) {
+        let open_meteo_geocoding = (
+            "open_meteo_geocoding",
+            fixture!("open_meteo_geocoding_response"),
+        );
+        match provider {
+            Provider::OpenMeteo => (
+                vec![
+                    open_meteo_geocoding,
+                    (
+                        "open_meteo_weather",
+                        fixture!("open_meteo_weather_response"),
+                    ),
+                ],
+                24.2,
+            ),
+            Provider::OpenWeatherMap => (
+                vec![
+                    (
+                        "open_weather_map_geocoding",
+                        fixture!("open_weather_map_geocoding_response"),
+                    ),
+                    (
+                        "open_weather_map_weather",
+                        fixture!("open_weather_map_weather_response"),
+                    ),
+                ],
+                22.99,
+            ),
+            Provider::WorldWeatherOnline => (
+                vec![("world_weather_online", fixture!("wwo_response"))],
+                14.0,
+            ),
+            Provider::WeatherApi => (
+                vec![("weather_api", fixture!("weather_api_response"))],
+                15.2,
+            ),
+            Provider::WeatherBit => (
+                vec![
+                    (
+                        "weather_bit_geocoding",
+                        fixture!("weather_bit_geocoding_response"),
+                    ),
+                    (
+                        "weather_bit_weather",
+                        fixture!("weather_bit_weather_response"),
+                    ),
+                ],
+                16.0,
+            ),
+            Provider::TomorrowIo => (
+                vec![("tomorrow_io", fixture!("tomorrow_io_response"))],
+                21.99,
+            ),
+            // Yr has no geocoding of its own.
+            Provider::Yr => (vec![open_meteo_geocoding, ("yr", fixture!("yr"))], 6.4),
+        }
+    }
+
+    fn assert_paths(server: &MockServer, expected: &[&str]) {
+        let requests = server.requests();
+        let paths: Vec<_> = requests
+            .iter()
+            .map(|r| r.split(['/', '?']).nth(1).unwrap())
+            .collect();
+        assert_eq!(paths, expected);
+    }
+
+    /// Lets `provider` answer with `response`, alone and with a healthy fallback.
+    /// Returns the error of the lone provider.
+    fn assert_falls_back(provider: Provider, response: (&str, &str)) -> RustormyError {
+        const COORDINATES: &[&str] = &["--lat=16.07", "--lon=108.22"];
+        let path = city_exchange(provider).0.pop().unwrap().0;
+        let fallback = if provider == Provider::OpenMeteo {
+            Provider::Yr
+        } else {
+            Provider::OpenMeteo
+        };
+        let (mut exchange, temperature) = city_exchange(fallback);
+        let (fallback_path, fallback_body) = exchange.pop().unwrap();
+
+        let server = MockServer::start(&[response, (OK, fallback_body)]);
+        let weather = mock_app(&server, &[provider, fallback], COORDINATES)
+            .fetch_with_fallback()
+            .unwrap();
+        assert!((weather.temperature - temperature).abs() < 1e-9);
+        assert_paths(&server, &[path, fallback_path]);
+
+        let server = MockServer::start(&[response]);
+        mock_app(&server, &[provider], COORDINATES)
+            .fetch_with_fallback()
+            .unwrap_err()
+    }
+
+    #[test]
+    fn every_provider_decodes_its_response_over_http() {
+        for provider in PROVIDERS {
+            let (exchange, temperature) = city_exchange(provider);
+            let (paths, bodies): (Vec<_>, Vec<_>) = exchange.into_iter().unzip();
+            let responses: Vec<_> = bodies.into_iter().map(|body| (OK, body)).collect();
+            let server = MockServer::start(&responses);
+            let weather = mock_app(&server, &[provider], &["-c", "Da Nang"])
+                .fetch_with_fallback()
+                .unwrap_or_else(|error| panic!("{provider:?}: {error}"));
+            assert!(
+                (weather.temperature - temperature).abs() < 1e-9,
+                "{provider:?}: {}",
+                weather.temperature
+            );
+            assert_paths(&server, &paths);
+        }
+    }
+
+    #[test]
+    fn http_error_status_falls_back_for_every_provider() {
+        for provider in PROVIDERS {
+            for (status, code) in [
+                ("429 Too Many Requests", 429),
+                ("500 Internal Server Error", 500),
+                ("503 Service Unavailable", 503),
+            ] {
+                let error = assert_falls_back(provider, (status, r#"{"message":"Try later"}"#));
+                assert!(
+                    matches!(&error, RustormyError::HttpStatus { status, detail }
+                        if status.as_u16() == code && detail == "Try later"),
+                    "{provider:?} {code}: {error:?}"
+                );
+            }
+        }
+    }
+
+    /// The log level is global and set once per process, so each level gets its own:
+    /// the test starts itself again with `LEVEL_VAR` set.
+    #[test]
+    fn malformed_payload_falls_back_at_any_verbosity() {
+        const NAME: &str = "app::tests::malformed_payload_falls_back_at_any_verbosity";
+        const LEVEL_VAR: &str = "RUSTORMY_TEST_LOG_LEVEL";
+
+        if let Ok(level) = std::env::var(LEVEL_VAR) {
+            crate::logging::init(level.parse().unwrap(), false);
+            for provider in PROVIDERS {
+                for body in ["", "<html>", r#"{"data":"#, r#"{"unexpected":1}"#] {
+                    let error = assert_falls_back(provider, (OK, body));
+                    assert!(
+                        matches!(error, RustormyError::ResponseDecodeFailed(_)),
+                        "{provider:?} {body:?}: {error:?}"
+                    );
+                }
+            }
+            return;
+        }
+
+        for (level, logs_body) in [("0", false), ("3", true)] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env(LEVEL_VAR, level)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "level {level}: {stdout}{stderr}");
+            assert!(stdout.contains("1 passed"), "level {level}: {stdout}");
+            assert_eq!(
+                stderr.contains("[DEBUG] response body: <html>"),
+                logs_body,
+                "level {level}: {stderr}"
+            );
+        }
+    }
+
+    #[test]
+    fn openuv_failure_keeps_weather_output() {
+        for response in [
+            (
+                "429 Too Many Requests",
+                r#"{"error":"Daily API quota exceeded."}"#,
+            ),
+            ("500 Internal Server Error", ""),
+            (OK, "<html>"),
+        ] {
+            let server = MockServer::start(&[
+                (OK, fixture!("open_meteo_geocoding_response")),
+                (OK, fixture!("open_meteo_weather_response")),
+                response,
+            ]);
+            let mut app = mock_app(&server, &[Provider::OpenMeteo], &["-c", "Da Nang"]);
+            app.config.api_keys_mut().open_uv = "fake-key".to_string();
+
+            let weather = app.fetch_with_fallback().unwrap();
+
+            assert_paths(
+                &server,
+                &["open_meteo_geocoding", "open_meteo_weather", "open_uv"],
+            );
+            assert_eq!(weather.uv_index, None);
+            let output = app.formatter.render_to_string(&weather);
+            for expected in ["Mostly clear", "24.2", "67%"] {
+                assert!(output.contains(expected), "{response:?}: {output}");
+            }
+        }
     }
 }

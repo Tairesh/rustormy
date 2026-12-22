@@ -1,0 +1,45 @@
+{
+  "coord": {
+    "lon": 108.2208,
+    "lat": 16.0678
+  },
+  "weather": [
+    {
+      "id": 803,
+      "main": "Clouds",
+      "description": "broken clouds",
+      "icon": "04n"
+    }
+  ],
+  "base": "stations",
+  "main": {
+    "temp": 22.99,
+    "feels_like": 23.25,
+    "temp_min": 22.99,
+    "temp_max": 22.99,
+    "pressure": 1018,
+    "humidity": 73,
+    "sea_level": 1018,
+    "grnd_level": 1013
+  },
+  "visibility": 10000,
+  "wind": {
+    "speed": 1.54,
+    "deg": 340
+  },
+  "clouds": {
+    "all": 75
+  },
+  "dt": 1797951430,
+  "sys": {
+    "type": 1,
+    "id": 9306,
+    "country": "VN",
+    "sunrise": 1797894620,
+    "sunset": 1797934831
+  },
+  "timezone": 25200,
+  "id": 1583992,
+  "name": "Turan",
+  "cod": 200
+}

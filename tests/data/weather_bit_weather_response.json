@@ -1,0 +1,26 @@
+{
+  "count": 1,
+  "data": [
+    {
+      "app_temp": 15.0,
+      "aqi": 42,
+      "city_name": "London",
+      "dewpt": 10.0,
+      "lat": 51.5,
+      "lon": -0.13,
+      "pod": "d",
+      "precip": 0.0,
+      "pres": 1015.0,
+      "rh": 70,
+      "temp": 16.0,
+      "uv": 5.0,
+      "weather": {
+        "description": "Partly cloudy",
+        "icon": "c02d",
+        "code": 802
+      },
+      "wind_dir": 180,
+      "wind_spd": 3.5
+    }
+  ]
+}

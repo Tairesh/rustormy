@@ -8,7 +8,6 @@ use crate::weather::{GetWeather, LookUpCity, http};
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 
-const YR_API_URL: &str = "https://api.met.no/weatherapi/locationforecast/2.0/compact";
 const YR_USER_AGENT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Debug, Default)]
@@ -167,7 +166,7 @@ impl GetWeather for Yr {
         let location = get_location(client, config)?;
         let data: YrResponse = http::get_json(
             client
-                .get(YR_API_URL)
+                .get(&config.endpoints().yr)
                 .query(&YrRequest::new(&location))
                 .header("User-Agent", YR_USER_AGENT),
             http::Op::weather_at(Provider::Yr, &location),

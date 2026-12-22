@@ -5,8 +5,6 @@ use crate::models::Location;
 use chrono::{DateTime, Utc};
 use reqwest::blocking::Client;
 
-const OPEN_UV_API_URL: &str = "https://api.openuv.io/api/v1/uv";
-
 #[derive(Debug, serde::Serialize)]
 struct UvRequestParams {
     lat: f64,
@@ -129,7 +127,7 @@ pub fn get_uv_index(
     let params = UvRequestParams::new(location);
     let response: UvResponse = http::get_json(
         client
-            .get(OPEN_UV_API_URL)
+            .get(&config.endpoints().open_uv)
             .query(&params)
             .header("x-access-token", &config.api_keys().open_uv),
         http::Op::uv_at(location),

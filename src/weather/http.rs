@@ -219,6 +219,7 @@ fn truncate_for_log(s: &str, byte_limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mock_server::{MockServer, http_response, local_client};
 
     #[test]
     fn truncate_short_string_is_unchanged() {
@@ -337,26 +338,11 @@ mod tests {
         content_length: usize,
         body: &str,
     ) -> Result<serde_json::Map<String, serde_json::Value>, RustormyError> {
-        use std::io::{Read, Write};
-
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/", listener.local_addr().unwrap());
-        let response = format!(
-            "HTTP/1.1 {status_line}\r\nContent-Length: {content_length}\r\nConnection: close\r\n\r\n{body}"
-        );
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let _ = stream.read(&mut [0; 4096]).unwrap();
-            stream.write_all(response.as_bytes()).unwrap();
-        });
-        let client = reqwest::blocking::Client::builder()
-            .no_proxy()
-            .timeout(std::time::Duration::from_secs(5))
-            .build()
-            .unwrap();
-        let result = get_json(client.get(url), Op::geocode(Provider::OpenMeteo, "London"));
-        server.join().unwrap();
-        result
+        let server = MockServer::start_raw(vec![http_response(status_line, content_length, body)]);
+        get_json(
+            local_client().get(server.url()),
+            Op::geocode(Provider::OpenMeteo, "London"),
+        )
     }
 
     #[test]

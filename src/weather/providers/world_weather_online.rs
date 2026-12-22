@@ -4,8 +4,6 @@ use crate::models::{Language, Location, Provider, Units, Weather, WeatherConditi
 use crate::weather::{GetWeather, http, tools};
 use reqwest::blocking::Client;
 
-const WWO_API_URL: &str = "https://api.worldweatheronline.com/premium/v1/weather.ashx";
-
 #[derive(Debug, serde::Serialize)]
 struct WwoRequestParams<'a> {
     q: String,
@@ -292,7 +290,9 @@ impl GetWeather for WorldWeatherOnline {
     fn get_weather(&self, client: &Client, config: &Config) -> Result<Weather, RustormyError> {
         let params = WwoRequestParams::new(config);
         let response: WwoResponse = http::get_json(
-            client.get(WWO_API_URL).query(&params),
+            client
+                .get(&config.endpoints().world_weather_online)
+                .query(&params),
             http::Op::weather_for(Provider::WorldWeatherOnline, config),
         )?;
 

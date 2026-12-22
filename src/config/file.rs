@@ -1,5 +1,5 @@
 use crate::config::legacy::LegacyConfig;
-use crate::config::{ApiKeys, Cli};
+use crate::config::{ApiKeys, Cli, Endpoints};
 use crate::errors::RustormyError;
 use crate::models::{ColorTheme, Language, OutputFormat, Provider, TextMode, Units};
 use directories::ProjectDirs;
@@ -88,6 +88,9 @@ pub struct Config {
     /// API HTTP client timeout in seconds
     #[serde(default = "default_connect_timeout")]
     connect_timeout: u64, // in seconds, default to 10
+
+    #[serde(skip)]
+    endpoints: Endpoints,
 }
 
 fn default_live_mode_interval() -> u64 {
@@ -115,6 +118,7 @@ impl Default for Config {
             use_geocoding_cache: false,
             verbose: 0,
             connect_timeout: default_connect_timeout(),
+            endpoints: Endpoints::default(),
         }
     }
 }
@@ -291,6 +295,15 @@ impl Config {
         &mut self.api_keys
     }
 
+    pub fn endpoints(&self) -> &Endpoints {
+        &self.endpoints
+    }
+
+    #[cfg(test)]
+    pub fn set_endpoints_base(&mut self, base: &str) {
+        self.endpoints = Endpoints::at(base);
+    }
+
     pub fn city(&self) -> Option<&str> {
         self.city.as_deref()
     }
@@ -431,6 +444,7 @@ impl From<LegacyConfig> for Config {
             use_geocoding_cache: value.use_geocoding_cache,
             verbose: value.verbose,
             connect_timeout: value.connect_timeout,
+            endpoints: Endpoints::default(),
         }
     }
 }
@@ -438,6 +452,12 @@ impl From<LegacyConfig> for Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn endpoints_are_not_written_to_config_file() {
+        let toml = toml::to_string(&Config::default()).unwrap();
+        assert!(!toml.contains("endpoints"), "{toml}");
+    }
 
     #[test]
     fn test_validate_no_location() {

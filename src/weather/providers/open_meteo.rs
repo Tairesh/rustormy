@@ -6,9 +6,6 @@ use crate::weather::{GetWeather, LookUpCity, http, tools};
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 
-const GEO_API_URL: &str = "https://geocoding-api.open-meteo.com/v1/search";
-const WEATHER_API_URL: &str = "https://api.open-meteo.com/v1/forecast";
-
 #[derive(Debug, Default)]
 pub struct OpenMeteo {}
 
@@ -221,7 +218,9 @@ impl LookUpCity for OpenMeteo {
 
         let request = GeocodingRequest::new(city, config.language());
         let data = http::get_json::<ApiResponse<GeocodingResponse>>(
-            client.get(GEO_API_URL).query(&request),
+            client
+                .get(&config.endpoints().open_meteo_geocoding)
+                .query(&request),
             http::Op::geocode(Provider::OpenMeteo, city),
         )?
         .into_result()?;
@@ -236,7 +235,9 @@ impl GetWeather for OpenMeteo {
         let location = self.get_location(client, config)?;
         let request = WeatherAPIRequest::new(&location, config);
         let data = http::get_json::<ApiResponse<OpenMeteoResponse>>(
-            client.get(WEATHER_API_URL).query(&request),
+            client
+                .get(&config.endpoints().open_meteo_weather)
+                .query(&request),
             http::Op::weather_at(Provider::OpenMeteo, &location),
         )?
         .into_result()?;

@@ -4,8 +4,6 @@ use crate::models::{Location, Provider, Units, Weather, WeatherConditionIcon};
 use crate::weather::{GetWeather, http, tools};
 use reqwest::blocking::Client;
 
-const WEATHER_API_URL: &str = "https://api.weatherapi.com/v1/current.json";
-
 /// Module for interacting with the <https://www.weatherapi.com/> service.
 /// Requires an API key, which can be obtained for free by signing up on their website.
 /// API documentation: <https://www.weatherapi.com/docs>
@@ -230,7 +228,7 @@ impl GetWeather for WeatherApi {
     fn get_weather(&self, client: &Client, config: &Config) -> Result<Weather, RustormyError> {
         let request = WeatherApiRequest::new(config);
         let data: WeatherApiResponse = http::get_json(
-            client.get(WEATHER_API_URL).query(&request),
+            client.get(&config.endpoints().weather_api).query(&request),
             http::Op::weather_for(Provider::WeatherApi, config),
         )?;
         match data {

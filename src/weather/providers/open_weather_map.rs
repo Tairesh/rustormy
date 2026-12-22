@@ -6,9 +6,6 @@ use crate::weather::{GetWeather, LookUpCity, http, tools};
 use capitalize::Capitalize;
 use reqwest::blocking::Client;
 
-const GEO_API_URL: &str = "https://api.openweathermap.org/geo/1.0/direct";
-const WEATHER_API_URL: &str = "https://api.openweathermap.org/data/2.5/weather";
-
 #[derive(Debug, Default)]
 pub struct OpenWeatherMap {}
 
@@ -199,7 +196,9 @@ impl LookUpCity for OpenWeatherMap {
 
         let request = GeocodingApiRequest::new(city, config);
         let data: GeocodingApiResponse = http::get_json(
-            client.get(GEO_API_URL).query(&request),
+            client
+                .get(&config.endpoints().open_weather_map_geocoding)
+                .query(&request),
             http::Op::geocode(Provider::OpenWeatherMap, city),
         )?;
 
@@ -220,7 +219,9 @@ impl GetWeather for OpenWeatherMap {
 
         let request = WeatherAPIRequest::new(&location, config);
         let response: WeatherApiResponse = http::get_json(
-            client.get(WEATHER_API_URL).query(&request),
+            client
+                .get(&config.endpoints().open_weather_map_weather)
+                .query(&request),
             http::Op::weather_at(Provider::OpenWeatherMap, &location),
         )?;
         match response {

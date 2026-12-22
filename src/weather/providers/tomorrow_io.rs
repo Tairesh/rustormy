@@ -5,8 +5,6 @@ use crate::models::{Language, Location, Provider, Units, Weather, WeatherConditi
 use crate::weather::{GetWeather, http};
 use reqwest::blocking::Client;
 
-const REALTIME_API_URL: &str = "https://api.tomorrow.io/v4/weather/realtime";
-
 #[derive(Debug, Default)]
 pub struct TomorrowIo {}
 
@@ -192,7 +190,7 @@ impl GetWeather for TomorrowIo {
     fn get_weather(&self, client: &Client, config: &Config) -> Result<Weather, RustormyError> {
         let request = WeatherRequestParams::new(config);
         let data: WeatherResponse = http::get_json(
-            client.get(REALTIME_API_URL).query(&request),
+            client.get(&config.endpoints().tomorrow_io).query(&request),
             http::Op::weather_for(Provider::TomorrowIo, config),
         )?;
 

@@ -5,6 +5,8 @@ mod display;
 mod errors;
 mod live;
 mod logging;
+#[cfg(test)]
+mod mock_server;
 mod models;
 #[cfg(test)]
 mod tests;

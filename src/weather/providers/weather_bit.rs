@@ -4,9 +4,6 @@ use crate::models::{Location, Provider, Units, Weather, WeatherConditionIcon};
 use crate::weather::{GetWeather, LookUpCity, http, tools};
 use reqwest::blocking::Client;
 
-const GEOCODING_API_URL: &str = "https://api.weatherbit.io/v2.0/geocode";
-const WEATHER_API_URL: &str = "https://api.weatherbit.io/v2.0/current";
-
 #[derive(Debug, Default)]
 pub struct WeatherBit {}
 
@@ -59,7 +56,9 @@ impl LookUpCity for WeatherBit {
     ) -> Result<Location, RustormyError> {
         let request = GeocodingApiRequest::new(config)?;
         let data: GeocodingApiResponse = http::get_json(
-            client.get(GEOCODING_API_URL).query(&request),
+            client
+                .get(&config.endpoints().weather_bit_geocoding)
+                .query(&request),
             http::Op::geocode(Provider::WeatherBit, config.city().unwrap_or("")),
         )?;
         match data {
@@ -192,7 +191,9 @@ impl GetWeather for WeatherBit {
         let location = self.get_location(client, config)?;
         let request = WeatherAPIRequest::new(&location, config);
         let data: WeatherApiResponse = http::get_json(
-            client.get(WEATHER_API_URL).query(&request),
+            client
+                .get(&config.endpoints().weather_bit_weather)
+                .query(&request),
             http::Op::weather_at(Provider::WeatherBit, &location),
         )?;
         match data {
@@ -214,15 +215,7 @@ mod tests {
     #[test]
     #[allow(clippy::float_cmp)]
     fn test_parse_city_lookup_response() {
-        let json_data = r#"
-        {
-            "id": 2643743,
-            "name": "London",
-            "lat": 51.5074,
-            "lon": -0.1278,
-            "timezone": "Europe/London"
-        }
-        "#;
+        let json_data = include_str!("../../../tests/data/weather_bit_geocoding_response.json");
 
         let response: GeocodingApiResponseData = serde_json::from_str(json_data).unwrap();
         let location = response.into_location();
@@ -235,34 +228,7 @@ mod tests {
     #[test]
     #[allow(clippy::float_cmp)]
     fn test_parse_weather_api_response() {
-        let json_data = r#"
-        {
-            "count": 1,
-            "data": [
-                {
-                    "app_temp": 15.0,
-                    "aqi": 42,
-                    "city_name": "London",
-                    "dewpt": 10.0,
-                    "lat": 51.5,
-                    "lon": -0.13,
-                    "pod": "d",
-                    "precip": 0.0,
-                    "pres": 1015.0,
-                    "rh": 70,
-                    "temp": 16.0,
-                    "uv": 5.0,
-                    "weather": {
-                        "description": "Partly cloudy",
-                        "icon": "c02d",
-                        "code": 802
-                    },
-                    "wind_dir": 180,
-                    "wind_spd": 3.5
-                }
-            ]
-        }
-        "#;
+        let json_data = include_str!("../../../tests/data/weather_bit_weather_response.json");
 
         let response: WeatherApiResponse = serde_json::from_str(json_data).unwrap();
         match response {

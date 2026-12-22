@@ -33,6 +33,7 @@ pub fn enrich(weather: &mut Weather, client: &Client, config: &Config) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mock_server::{MockServer, local_client};
     use crate::models::{Location, WeatherConditionIcon};
 
     fn make_weather() -> Weather {
@@ -104,27 +105,41 @@ mod tests {
         assert_eq!(weather.uv_index, None, "no UV when key is empty");
     }
 
-    #[test]
-    fn openuv_failure_does_not_break_enrich() {
-        let mut weather = make_weather();
-        let client = Client::builder()
-            .timeout(std::time::Duration::from_millis(50))
-            .build()
-            .unwrap();
+    fn openuv_config(server: &MockServer) -> Config {
         let mut config = Config::default();
-        config.api_keys_mut().open_uv = "definitely-not-a-real-key".to_string();
-        enrich(&mut weather, &client, &config);
-        assert!(weather.uv_index.is_none());
+        config.api_keys_mut().open_uv = "fake-key".to_string();
+        config.set_endpoints_base(server.url());
+        config
+    }
+
+    #[test]
+    fn fills_uv_from_openuv() {
+        let server = MockServer::start(&[(
+            "200 OK",
+            include_str!("../../tests/data/openuv_response.json"),
+        )]);
+        let mut weather = make_weather();
+        enrich(&mut weather, &local_client(), &openuv_config(&server));
+        assert_eq!(weather.uv_index, Some(4.4));
+        let requests = server.requests();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].starts_with("GET /open_uv?"), "{requests:?}");
+        assert!(
+            requests[0].contains("x-access-token: fake-key"),
+            "{requests:?}"
+        );
     }
 
     #[test]
     fn does_not_overwrite_uv_when_set() {
+        let server = MockServer::start(&[(
+            "200 OK",
+            include_str!("../../tests/data/openuv_response.json"),
+        )]);
         let mut weather = make_weather();
         weather.uv_index = Some(4.2);
-        let client = Client::new();
-        let mut config = Config::default();
-        config.api_keys_mut().open_uv = "fake-key".to_string();
-        enrich(&mut weather, &client, &config);
+        enrich(&mut weather, &local_client(), &openuv_config(&server));
         assert_eq!(weather.uv_index, Some(4.2));
+        assert!(server.requests().is_empty(), "OpenUV must not be called");
     }
 }
