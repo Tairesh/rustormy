@@ -6,6 +6,7 @@ on:
       - '**/*.rs'
       - '**/*.json'
       - 'Cargo.toml'
+      - 'Cargo.lock'
       - '.github/workflows/tests.yml'
     branches:
       - main
@@ -14,15 +15,21 @@ on:
       - '**/*.rs'
       - '**/*.json'
       - 'Cargo.toml'
+      - 'Cargo.lock'
       - '.github/workflows/tests.yml'
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
   tests:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: "Checkout code"
         uses: actions/checkout@v7
@@ -36,5 +43,10 @@ jobs:
       - name: "Set up Just"
         uses: extractions/setup-just@v4
 
+      # Fails if Cargo.lock is out of date, so the checks below run on the committed versions.
+      - name: "Verify lockfile"
+        run: cargo fetch --locked
+
       - name: "Run checks"
+        shell: bash
         run: just check

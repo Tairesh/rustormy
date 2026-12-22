@@ -11,59 +11,11 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
-    steps:
-      - name: "Checkout code"
-        uses: actions/checkout@v7
+    uses: ./.github/workflows/tests.yml
 
-      - name: "Install Rust toolchain"
-        uses: dtolnay/rust-toolchain@v1
-        with:
-          toolchain: stable
-          components: clippy,rustfmt
-
-      - name: "Set up Just"
-        uses: extractions/setup-just@v4
-
-      - name: "Run checks"
-        run: just check
-
-  publish:
+  build:
     needs: test
-    environment: cratesio
-    runs-on: ubuntu-latest
-    steps:
-      - name: "Checkout code"
-        uses: actions/checkout@v7
-
-      - name: "Install Rust toolchain"
-        uses: dtolnay/rust-toolchain@v1
-        with:
-          toolchain: stable
-
-      - name: "Publish to crates.io"
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run:
-          cargo publish
-
-  create-release:
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - name: "Checkout code"
-        uses: actions/checkout@v7
-
-      - name: "Create release"
-        uses: taiki-e/create-gh-release-action@v1
-        with:
-          changelog: CHANGELOG.md
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-  upload-assets:
-    needs: create-release
     strategy:
-      fail-fast: false
       matrix:
         include:
           - name: Windows
@@ -83,11 +35,77 @@ jobs:
         with:
           toolchain: stable
 
-      - name: "Build and upload binary"
+      - name: "Build archive"
+        id: archive
         uses: taiki-e/upload-rust-binary-action@v1
         with:
           bin: rustormy
           archive: $bin-$tag-${{ runner.os }}
-          token: ${{ secrets.GITHUB_TOKEN }}
           include: LICENSE,README.md
           leading_dir: true
+          locked: true
+          # Only build here: upload-assets publishes the archive once every platform passes.
+          dry-run: true
+          dry-run-intended: true
+
+      - name: "Smoke-test binary"
+        shell: bash
+        run: |
+          ./target/release/rustormy --version
+          ./target/release/rustormy --help
+
+      - name: "Store archive"
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ runner.os }}
+          path: ${{ steps.archive.outputs.tar || steps.archive.outputs.zip }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    environment: cratesio
+    runs-on: ubuntu-latest
+    steps:
+      - name: "Checkout code"
+        uses: actions/checkout@v7
+
+      - name: "Install Rust toolchain"
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
+
+      - name: "Publish to crates.io"
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run:
+          cargo publish --locked
+
+  create-release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: "Checkout code"
+        uses: actions/checkout@v7
+
+      - name: "Create release"
+        uses: taiki-e/create-gh-release-action@v1
+        with:
+          changelog: CHANGELOG.md
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  upload-assets:
+    needs: create-release
+    runs-on: ubuntu-latest
+    steps:
+      - name: "Download archives"
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: "Upload archives to release"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber
