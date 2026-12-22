@@ -2,13 +2,10 @@ use crate::config::legacy::LegacyConfig;
 use crate::config::{ApiKeys, Cli};
 use crate::errors::RustormyError;
 use crate::models::{ColorTheme, Language, OutputFormat, Provider, TextMode, Units};
-#[cfg(not(test))]
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::Path;
-#[cfg(not(test))]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const CONFIG_FILE_HEADER: &str = "# Rustormy Configuration File
 # This file is in TOML format. See https://toml.io/ for details
@@ -123,18 +120,26 @@ impl Default for Config {
 }
 
 impl Config {
-    pub fn new(cli: Cli) -> Result<Self, RustormyError> {
-        // test builds skip file I/O and use defaults
-        #[cfg(not(test))]
-        let mut config = {
-            let file_path = Self::get_config_path()?;
-            Self::load_from_file(&file_path)?.unwrap_or_default()
-        };
-        #[cfg(test)]
-        let mut config = Self::default();
-        config.merge_cli(cli)?;
-        config.validate()?;
-        Ok(config)
+    /// Load the config file (created with defaults if missing) and apply CLI overrides
+    pub fn load(config_path: &Path, cli: Cli) -> Result<Self, RustormyError> {
+        Self::load_from_file(config_path)?
+            .unwrap_or_default()
+            .with_cli(cli)
+    }
+
+    /// Apply CLI overrides and validate the result
+    pub fn with_cli(mut self, cli: Cli) -> Result<Self, RustormyError> {
+        self.merge_cli(cli)?;
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// Config file in the platform-specific user config directory
+    pub fn user_path() -> Result<PathBuf, RustormyError> {
+        let proj_dirs = ProjectDirs::from("", "", "rustormy")
+            .ok_or_else(|| RustormyError::ConfigNotFound("Could not determine config directory"))?;
+
+        Ok(proj_dirs.config_dir().join("config.toml"))
     }
 
     fn load_from_file(config_path: &Path) -> Result<Option<Self>, RustormyError> {
@@ -160,17 +165,6 @@ impl Config {
         }
     }
 
-    #[cfg(not(test))]
-    fn get_config_path() -> Result<PathBuf, RustormyError> {
-        let proj_dirs = ProjectDirs::from("", "", "rustormy")
-            .ok_or_else(|| RustormyError::ConfigNotFound("Could not determine config directory"))?;
-
-        let config_dir = proj_dirs.config_dir();
-        let config_path = config_dir.join("config.toml");
-
-        Ok(config_path)
-    }
-
     fn create_default_config_file(config_path: &Path) -> Result<Self, RustormyError> {
         let default_config = Self::default();
         default_config.write_to_file(config_path)?;
@@ -188,12 +182,6 @@ impl Config {
         fs::write(config_path, content)?;
 
         Ok(())
-    }
-
-    #[cfg(test)]
-    pub fn merge_cli_test(mut self, cli: Cli) -> Result<Self, RustormyError> {
-        self.merge_cli(cli)?;
-        Ok(self)
     }
 
     fn merge_cli(&mut self, cli: Cli) -> Result<(), RustormyError> {
@@ -811,6 +799,27 @@ live_mode_footer = false
             config_file_path.exists(),
             "Expected config file to be created"
         );
+
+        fs::remove_file(config_file_path).unwrap();
+    }
+
+    #[test]
+    fn test_load_applies_cli_over_file() {
+        let config_file_path = std::env::temp_dir().join("test_load_applies_cli_over_file.toml");
+        let file_config = Config {
+            city: Some("File City".to_string()),
+            connect_timeout: 42,
+            ..Default::default()
+        };
+        file_config.write_to_file(&config_file_path).unwrap();
+
+        let cli = Cli {
+            city: Some("Cli City".to_string()),
+            ..base_cli()
+        };
+        let config = Config::load(&config_file_path, cli).unwrap();
+        assert_eq!(config.city(), Some("Cli City"));
+        assert_eq!(config.connect_timeout(), 42);
 
         fs::remove_file(config_file_path).unwrap();
     }

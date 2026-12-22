@@ -15,7 +15,8 @@ pub struct App {
 
 impl App {
     pub fn new() -> Result<App, RustormyError> {
-        let config = Config::new(Cli::new())?;
+        let cli = Cli::new();
+        let config = Config::load(&Config::user_path()?, cli)?;
         if !config.live_mode() {
             crate::logging::init(config.verbose(), config.format().use_colors);
         }

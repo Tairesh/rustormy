@@ -31,14 +31,15 @@ pub trait LookUpCity {
     ) -> Result<Location, RustormyError> {
         let city = config.city().ok_or(RustormyError::NoLocationProvided)?;
         if config.use_geocoding_cache() {
-            let cached_location = crate::cache::get_cached_location(city, config.language())?;
+            let cached_location =
+                crate::cache::GeocodingCache::user()?.get(city, config.language())?;
             if let Some(location) = cached_location {
                 return Ok(location);
             }
         }
         let location = self.lookup_city(client, config)?;
         if config.use_geocoding_cache() {
-            crate::cache::cache_location(city, config.language(), &location)?;
+            crate::cache::GeocodingCache::user()?.put(city, config.language(), &location)?;
         }
         Ok(location)
     }

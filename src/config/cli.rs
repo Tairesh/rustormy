@@ -1,4 +1,4 @@
-use crate::cache::clear_cache;
+use crate::cache::GeocodingCache;
 use crate::models::{Language, OutputFormat, Provider, TextMode, Units};
 use clap::{ArgAction, Parser};
 
@@ -97,7 +97,7 @@ impl Cli {
         let cli = Cli::parse();
 
         if cli.clear_cache {
-            if let Err(e) = clear_cache() {
+            if let Err(e) = GeocodingCache::user().and_then(|cache| cache.clear()) {
                 eprintln!("Failed to clear cache: {e}");
                 std::process::exit(1);
             }

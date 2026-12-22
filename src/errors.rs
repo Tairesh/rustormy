@@ -5,7 +5,6 @@ use thiserror::Error;
 pub enum RustormyError {
     #[error("Failed to parse command line arguments: {0}")]
     CliError(#[from] clap::Error),
-    #[cfg(not(test))]
     #[error("Failed to find config file: {0}")]
     ConfigNotFound(&'static str),
     #[error("Failed to read file: {0}")]
@@ -37,7 +36,6 @@ pub enum RustormyError {
     ApiReturnedError(String),
     #[error("Failed to encode JSON output: {0}")]
     JsonSerializeError(#[from] serde_json::Error),
-    #[cfg(not(test))]
     #[error("Failed to locate cache file: {0}")]
     CacheFindError(&'static str),
 }

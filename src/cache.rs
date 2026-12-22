@@ -1,76 +1,65 @@
 use crate::errors::RustormyError;
 use crate::models::{Language, Location};
-#[cfg(not(test))]
 use directories::ProjectDirs;
 use std::fs::File;
 use std::path::PathBuf;
 
-#[cfg(not(test))]
-fn get_geocoding_cache_dir() -> Result<PathBuf, RustormyError> {
-    let proj_dirs = ProjectDirs::from("", "", "rustormy")
-        .ok_or_else(|| RustormyError::CacheFindError("Could not determine cache directory"))?;
-
-    Ok(proj_dirs.cache_dir().to_path_buf())
+/// File cache of city lookups, one JSON file per city and language
+pub struct GeocodingCache {
+    dir: PathBuf,
 }
 
-#[cfg(test)]
-#[allow(clippy::unnecessary_wraps)]
-fn get_geocoding_cache_dir() -> Result<PathBuf, RustormyError> {
-    Ok(std::env::temp_dir().join("rustormy_test_cache"))
-}
+impl GeocodingCache {
+    /// Cache in the platform-specific user cache directory
+    pub fn user() -> Result<Self, RustormyError> {
+        let proj_dirs = ProjectDirs::from("", "", "rustormy")
+            .ok_or_else(|| RustormyError::CacheFindError("Could not determine cache directory"))?;
 
-/// Get the path to the geocoding cache file based on city and language
-fn get_geocoding_cache_path(city: &str, language: Language) -> Result<PathBuf, RustormyError> {
-    let cache_dir = get_geocoding_cache_dir()?;
-    Ok(cache_dir.join(format!(
-        "geocoding_{}_{}.json",
-        city.replace(' ', "_"),
-        language.code()
-    )))
-}
-
-/// Retrieve a cached location if it exists
-/// Returns Ok(Some(Location)) if found, Ok(None) if not found, or Err on error
-pub fn get_cached_location(
-    city: &str,
-    language: Language,
-) -> Result<Option<Location>, RustormyError> {
-    let cache_path = get_geocoding_cache_path(city, language)?;
-
-    if cache_path.exists() {
-        let location: Location = serde_json::from_reader(File::open(cache_path)?)?;
-        crate::info!("cache hit \"{city}\"");
-        Ok(Some(location))
-    } else {
-        crate::info!("cache miss \"{city}\"");
-        Ok(None)
-    }
-}
-
-/// Cache a location to a file
-pub fn cache_location(
-    city: &str,
-    language: Language,
-    location: &Location,
-) -> Result<(), RustormyError> {
-    let cache_path = get_geocoding_cache_path(city, language)?;
-
-    if let Some(parent) = cache_path.parent() {
-        std::fs::create_dir_all(parent)?;
+        Ok(Self {
+            dir: proj_dirs.cache_dir().to_path_buf(),
+        })
     }
 
-    let file = File::create(cache_path)?;
-    serde_json::to_writer(file, location)?;
-    Ok(())
-}
-
-pub fn clear_cache() -> Result<(), RustormyError> {
-    let cache_dir = get_geocoding_cache_dir()?;
-
-    if cache_dir.exists() {
-        std::fs::remove_dir_all(cache_dir)?;
+    fn path(&self, city: &str, language: Language) -> PathBuf {
+        self.dir.join(format!(
+            "geocoding_{}_{}.json",
+            city.replace(' ', "_"),
+            language.code()
+        ))
     }
-    Ok(())
+
+    /// Returns Ok(Some(Location)) if found, Ok(None) if not found, or Err on error
+    pub fn get(&self, city: &str, language: Language) -> Result<Option<Location>, RustormyError> {
+        let cache_path = self.path(city, language);
+
+        if cache_path.exists() {
+            let location: Location = serde_json::from_reader(File::open(cache_path)?)?;
+            crate::info!("cache hit \"{city}\"");
+            Ok(Some(location))
+        } else {
+            crate::info!("cache miss \"{city}\"");
+            Ok(None)
+        }
+    }
+
+    pub fn put(
+        &self,
+        city: &str,
+        language: Language,
+        location: &Location,
+    ) -> Result<(), RustormyError> {
+        std::fs::create_dir_all(&self.dir)?;
+        let file = File::create(self.path(city, language))?;
+        serde_json::to_writer(file, location)?;
+        Ok(())
+    }
+
+    pub fn clear(&self) -> Result<(), RustormyError> {
+        if self.dir.exists() {
+            std::fs::remove_dir_all(&self.dir)?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -80,6 +69,9 @@ mod tests {
     #[test]
     #[allow(clippy::float_cmp)]
     fn test_cache_location_and_retrieve() {
+        let cache = GeocodingCache {
+            dir: std::env::temp_dir().join("rustormy_test_cache"),
+        };
         let city = "Test City";
         let location = Location {
             name: city.to_string(),
@@ -88,10 +80,13 @@ mod tests {
         };
 
         // Cache the location
-        cache_location(city, Language::English, &location).expect("Failed to cache location");
+        cache
+            .put(city, Language::English, &location)
+            .expect("Failed to cache location");
         // Retrieve the cached location
-        let cached_location =
-            get_cached_location(city, Language::English).expect("Failed to get cached location");
+        let cached_location = cache
+            .get(city, Language::English)
+            .expect("Failed to get cached location");
         assert!(cached_location.is_some());
         let cached_location = cached_location.unwrap();
         assert_eq!(cached_location.name, location.name);
@@ -99,16 +94,18 @@ mod tests {
         assert_eq!(cached_location.longitude, location.longitude);
 
         // Check for a non-cached city
-        let non_cached = get_cached_location("Nonexistent City", Language::English)
+        let non_cached = cache
+            .get("Nonexistent City", Language::English)
             .expect("Failed to get cached location");
         assert!(non_cached.is_none());
 
         // Check for a different language cache miss
-        let lang_miss =
-            get_cached_location(city, Language::Spanish).expect("Failed to get cached location");
+        let lang_miss = cache
+            .get(city, Language::Spanish)
+            .expect("Failed to get cached location");
         assert!(lang_miss.is_none());
 
         // Clean up the test cache file
-        clear_cache().expect("Failed to clear cached location");
+        cache.clear().expect("Failed to clear cached location");
     }
 }

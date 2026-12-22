@@ -296,7 +296,7 @@ mod tests {
         "#;
         let legacy_config: LegacyConfig = toml::from_str(EXAMPLE).unwrap();
         let config = Config::from(legacy_config)
-            .merge_cli_test(Cli::parse_from(["rustormy", "-c", "TestCity"]))
+            .with_cli(Cli::parse_from(["rustormy", "-c", "TestCity"]))
             .unwrap();
         assert_eq!(config.city(), Some("TestCity"));
         assert_eq!(config.providers(), &vec![Provider::OpenMeteo]);
@@ -325,7 +325,7 @@ mod tests {
         "#;
         let legacy_config: LegacyConfig = toml::from_str(EXAMPLE).unwrap();
         let config = Config::from(legacy_config)
-            .merge_cli_test(Cli::parse_from(["rustormy", "-c", "TestCity"]))
+            .with_cli(Cli::parse_from(["rustormy", "-c", "TestCity"]))
             .unwrap();
         assert_eq!(config.city(), Some("TestCity"));
         assert_eq!(config.providers(), &vec![Provider::OpenWeatherMap]);
@@ -360,7 +360,7 @@ mod tests {
         "#;
         let legacy_config: LegacyConfig = toml::from_str(EXAMPLE).unwrap();
         let config = Config::from(legacy_config)
-            .merge_cli_test(Cli::parse_from(["rustormy", "-c", "TestCity"]))
+            .with_cli(Cli::parse_from(["rustormy", "-c", "TestCity"]))
             .unwrap();
         assert_eq!(config.city(), Some("TestCity"));
         assert_eq!(config.providers(), &vec![Provider::OpenWeatherMap]);
@@ -455,7 +455,7 @@ mod tests {
         "#;
         let legacy_config: LegacyConfig = toml::from_str(EXAMPLE).unwrap();
         let config = Config::from(legacy_config)
-            .merge_cli_test(Cli::parse_from(["rustormy", "-c", "TestCity"]))
+            .with_cli(Cli::parse_from(["rustormy", "-c", "TestCity"]))
             .unwrap();
         assert_eq!(config.city(), Some("TestCity"));
         assert_eq!(
@@ -577,7 +577,7 @@ mod tests {
         "#;
         let legacy_config: LegacyConfig = toml::from_str(EXAMPLE).unwrap();
         let config = Config::from(legacy_config)
-            .merge_cli_test(Cli::parse_from(["rustormy", "-c", "TestCity"]))
+            .with_cli(Cli::parse_from(["rustormy", "-c", "TestCity"]))
             .unwrap();
         assert_eq!(config.city(), Some("TestCity"));
         assert_eq!(
