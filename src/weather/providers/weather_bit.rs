@@ -9,15 +9,22 @@ pub struct WeatherBit {}
 
 #[derive(Debug, serde::Serialize)]
 struct GeocodingApiRequest<'a> {
-    city: &'a str,
+    city: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    country: Option<String>,
     key: &'a str,
 }
 
 impl<'a> GeocodingApiRequest<'a> {
     pub fn new(config: &'a Config) -> Result<Self, RustormyError> {
-        let city = config.city().ok_or(RustormyError::NoLocationProvided)?;
+        config.city().ok_or(RustormyError::NoLocationProvided)?;
+        let place = config.place_query();
         Ok(Self {
-            city,
+            city: place.weatherbit_city().to_string(),
+            state: place.weatherbit_state().map(str::to_string),
+            country: place.weatherbit_country().map(str::to_string),
             key: &config.api_keys().weather_bit,
         })
     }
@@ -61,7 +68,7 @@ impl LookUpCity for WeatherBit {
             client
                 .get(&config.endpoints().weather_bit_geocoding)
                 .query(&request),
-            http::Op::geocode(Provider::WeatherBit, config.city().unwrap_or("")),
+            http::Op::geocode(Provider::WeatherBit, &request.city),
         )?;
         match data {
             GeocodingApiResponse::Err { error } => Err(RustormyError::ApiReturnedError(error)),
@@ -220,6 +227,31 @@ impl GetWeather for WeatherBit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn config_for(args: &[&str]) -> Config {
+        use crate::config::Cli;
+        use clap::Parser;
+        let mut config = Config::default()
+            .with_cli(Cli::parse_from(["rustormy"].iter().chain(args)))
+            .unwrap();
+        config.api_keys_mut().weather_bit = "test_key".to_string();
+        config
+    }
+
+    #[test]
+    fn geocoding_request_sends_state_and_country() {
+        let config = config_for(&["-c", "Springfield", "--state", "CA"]);
+        let request = GeocodingApiRequest::new(&config).unwrap();
+        assert_eq!(request.city, "Springfield");
+        assert_eq!(request.state.as_deref(), Some("CA"));
+        assert_eq!(request.country.as_deref(), Some("US"));
+
+        let toronto = config_for(&["-c", "Toronto, CA"]);
+        let request = GeocodingApiRequest::new(&toronto).unwrap();
+        assert_eq!(request.city, "Toronto, CA");
+        assert_eq!(request.state, None);
+        assert_eq!(request.country, None);
+    }
 
     #[test]
     #[allow(clippy::float_cmp)]

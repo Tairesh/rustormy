@@ -316,6 +316,25 @@ mod tests {
 
     const TEST_API_RESPONSE: &str = include_str!("../../../tests/data/wwo_response.json");
 
+    fn config_for(args: &[&str]) -> Config {
+        use crate::config::Cli;
+        use clap::Parser;
+        Config::default()
+            .with_cli(Cli::parse_from(["rustormy"].iter().chain(args)))
+            .unwrap()
+    }
+
+    #[test]
+    fn query_expands_state_and_preserves_country_codes() {
+        let springfield_config = config_for(&["-c", "Springfield", "--state", "MA"]);
+        let springfield = WwoRequestParams::new(&springfield_config);
+        assert_eq!(springfield.q, "Springfield, Massachusetts, United States");
+
+        let berlin_config = config_for(&["-c", "Berlin, DE"]);
+        let berlin = WwoRequestParams::new(&berlin_config);
+        assert_eq!(berlin.q, "Berlin, DE");
+    }
+
     #[test]
     #[allow(clippy::float_cmp)]
     fn test_parse_wwo_response() {

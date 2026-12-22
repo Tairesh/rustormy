@@ -521,6 +521,100 @@ mod tests {
         }
     }
 
+    /// `--state` rewrites provider queries; `City, CA` without `--state` stays a country lookup.
+    #[test]
+    fn state_flag_rewrites_queries_without_breaking_country_codes() {
+        let toronto_ca = ["-c", "Toronto, CA"];
+
+        // Query-string providers expand the US state and keep Toronto, CA unchanged.
+        for provider in [
+            Provider::WeatherApi,
+            Provider::WorldWeatherOnline,
+            Provider::TomorrowIo,
+        ] {
+            let (path, body) = city_exchange(provider).0.pop().unwrap();
+            let server = MockServer::start(&[(OK, body)]);
+            mock_app(
+                &server,
+                &[provider],
+                &["-c", "Springfield", "--state", "CA"],
+            )
+            .fetch_with_fallback()
+            .unwrap_or_else(|error| panic!("{provider:?}: {error}"));
+            let request = server.requests()[0].clone();
+            assert!(request.contains(path), "{provider:?}: {request}");
+            assert!(
+                request.contains("California"),
+                "{provider:?} should expand CA: {request}"
+            );
+
+            let server = MockServer::start(&[(OK, body)]);
+            mock_app(&server, &[provider], &toronto_ca)
+                .fetch_with_fallback()
+                .unwrap_or_else(|error| panic!("{provider:?}: {error}"));
+            let request = server.requests()[0].clone();
+            assert!(
+                request.contains("Toronto") && !request.contains("California"),
+                "{provider:?} must keep Toronto, CA: {request}"
+            );
+        }
+
+        let (exchange, _) = city_exchange(Provider::OpenWeatherMap);
+        let server = MockServer::start(&[(OK, exchange[0].1), (OK, exchange[1].1)]);
+        mock_app(
+            &server,
+            &[Provider::OpenWeatherMap],
+            &["-c", "Springfield", "--state", "CA"],
+        )
+        .fetch_with_fallback()
+        .unwrap();
+        let request = server.requests()[0].clone();
+        assert!(
+            request.contains("Springfield%2CCA%2CUS") || request.contains("Springfield,CA,US"),
+            "{request}"
+        );
+
+        let (exchange, _) = city_exchange(Provider::WeatherBit);
+        let server = MockServer::start(&[(OK, exchange[0].1), (OK, exchange[1].1)]);
+        mock_app(
+            &server,
+            &[Provider::WeatherBit],
+            &["-c", "Springfield", "--state", "CA"],
+        )
+        .fetch_with_fallback()
+        .unwrap();
+        let request = server.requests()[0].clone();
+        assert!(request.contains("city=Springfield"), "{request}");
+        assert!(request.contains("state=CA"), "{request}");
+        assert!(request.contains("country=US"), "{request}");
+
+        let springfield_results = r#"{
+            "results": [
+                {"name":"Springfield","latitude":39.78,"longitude":-89.65,"admin1":"Illinois","country":"United States","country_code":"US"},
+                {"name":"Springfield","latitude":37.21,"longitude":-93.29,"admin1":"Missouri","country":"United States","country_code":"US"}
+            ]
+        }"#;
+        let server = MockServer::start(&[
+            (OK, springfield_results),
+            (OK, fixture!("open_meteo_weather_response")),
+        ]);
+        mock_app(
+            &server,
+            &[Provider::OpenMeteo],
+            &["-c", "Springfield", "--state", "MO"],
+        )
+        .fetch_with_fallback()
+        .unwrap();
+        let requests = server.requests();
+        assert!(requests[0].contains("name=Springfield"), "{}", requests[0]);
+        assert!(requests[0].contains("count=10"), "{}", requests[0]);
+        assert!(
+            requests[1].contains("37.21") || requests[1].contains("latitude=37.21"),
+            "{}",
+            requests[1]
+        );
+    }
+
     /// With a city label next to the coordinates every provider queries the coordinates.
     #[test]
     fn every_provider_queries_coordinates_when_city_is_a_label() {

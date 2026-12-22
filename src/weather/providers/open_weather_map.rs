@@ -18,9 +18,9 @@ struct GeocodingApiRequest<'a> {
 }
 
 impl<'a> GeocodingApiRequest<'a> {
-    pub fn new(city: &'a str, config: &'a Config) -> Self {
+    pub fn new(query: &'a str, config: &'a Config) -> Self {
         Self {
-            q: city,
+            q: query,
             limit: 1,
             appid: &config.api_keys().open_weather_map,
             lang: config.language().code(),
@@ -202,14 +202,16 @@ impl LookUpCity for OpenWeatherMap {
     const GEOCODER: Provider = Provider::OpenWeatherMap;
 
     fn lookup_city(&self, client: &Client, config: &Config) -> Result<Location, RustormyError> {
-        let city = config.city().ok_or(RustormyError::NoLocationProvided)?;
+        config.city().ok_or(RustormyError::NoLocationProvided)?;
+        let place = config.place_query();
+        let query = place.owm_query();
 
-        let request = GeocodingApiRequest::new(city, config);
+        let request = GeocodingApiRequest::new(&query, config);
         let data: GeocodingApiResponse = http::get_json(
             client
                 .get(&config.endpoints().open_weather_map_geocoding)
                 .query(&request),
-            http::Op::geocode(Provider::OpenWeatherMap, city),
+            http::Op::geocode(Provider::OpenWeatherMap, &query),
         )?;
 
         if let GeocodingApiResponse::Err { message } = data {
@@ -217,7 +219,7 @@ impl LookUpCity for OpenWeatherMap {
         }
         let location = data
             .into_location()
-            .ok_or(RustormyError::CityNotFound(city.to_string()))?;
+            .ok_or_else(|| RustormyError::CityNotFound(place.label()))?;
 
         Ok(location)
     }
@@ -244,6 +246,30 @@ impl GetWeather for OpenWeatherMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn config_for(args: &[&str]) -> Config {
+        use crate::config::Cli;
+        use clap::Parser;
+        let mut config = Config::default()
+            .with_cli(Cli::parse_from(["rustormy"].iter().chain(args)))
+            .unwrap();
+        config.api_keys_mut().open_weather_map = "test_key".to_string();
+        config
+    }
+
+    #[test]
+    fn geocoding_query_uses_us_state_code() {
+        let config = config_for(&["-c", "Springfield", "--state", "CA"]);
+        let query = config.place_query().owm_query();
+        let request = GeocodingApiRequest::new(&query, &config);
+        assert_eq!(request.q, "Springfield,CA,US");
+
+        let named = config_for(&["-c", "Springfield, California"]);
+        assert_eq!(named.place_query().owm_query(), "Springfield,CA,US");
+
+        let toronto = config_for(&["-c", "Toronto, CA"]);
+        assert_eq!(toronto.place_query().owm_query(), "Toronto, CA");
+    }
 
     #[test]
     fn test_owm_is_day_from_icon_d_suffix() {

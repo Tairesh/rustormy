@@ -6,6 +6,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `--state` / `-s` and the config option `state` select which state or region a city is in, for example
+  `rustormy -c Springfield --state CA`. Full US state names, unique state codes such as `TX`, and `City, ST, US` are
+  accepted as well. Two-letter codes that are also country codes stay country lookups in `City, XX` queries, so
+  `Toronto, CA` and `Berlin, DE` are unchanged.
+
 ### Changed
 
 - **Breaking:** rustormy no longer starts if `[format]`, `[format.color_theme]` or `[api_keys]` in the config file

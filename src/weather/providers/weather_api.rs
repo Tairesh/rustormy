@@ -326,6 +326,37 @@ mod tests {
         assert_eq!(current.is_day, 0);
     }
 
+    fn config_for(args: &[&str]) -> Config {
+        use crate::config::Cli;
+        use clap::Parser;
+        Config::default()
+            .with_cli(Cli::parse_from(["rustormy"].iter().chain(args)))
+            .unwrap()
+    }
+
+    #[test]
+    fn query_expands_us_state_and_keeps_country_codes() {
+        let springfield_config = config_for(&["-c", "Springfield", "--state", "CA"]);
+        let springfield = WeatherApiRequest::new(&springfield_config);
+        assert_eq!(springfield.q, "Springfield, California, United States");
+
+        let named_config = config_for(&["-c", "Springfield, California"]);
+        let named = WeatherApiRequest::new(&named_config);
+        assert_eq!(named.q, "Springfield, California, United States");
+
+        let country_config = config_for(&["-c", "Springfield, CA, US"]);
+        let with_country = WeatherApiRequest::new(&country_config);
+        assert_eq!(with_country.q, "Springfield, California, United States");
+
+        let toronto_config = config_for(&["-c", "Toronto, CA"]);
+        let toronto = WeatherApiRequest::new(&toronto_config);
+        assert_eq!(toronto.q, "Toronto, CA");
+
+        let berlin_config = config_for(&["-c", "Berlin, DE"]);
+        let berlin = WeatherApiRequest::new(&berlin_config);
+        assert_eq!(berlin.q, "Berlin, DE");
+    }
+
     #[test]
     fn test_parse_error() {
         const DATA: &str = r#"{"error":{"code":1006,"message":"No matching location found."}}"#;

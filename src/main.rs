@@ -4,6 +4,7 @@ mod config;
 mod display;
 mod errors;
 mod live;
+mod location;
 mod logging;
 #[cfg(test)]
 mod mock_server;

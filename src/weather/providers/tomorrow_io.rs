@@ -269,6 +269,25 @@ mod test {
         assert_eq!(weather.is_day, None);
     }
 
+    fn config_for(args: &[&str]) -> Config {
+        use crate::config::Cli;
+        use clap::Parser;
+        Config::default()
+            .with_cli(Cli::parse_from(["rustormy"].iter().chain(args)))
+            .unwrap()
+    }
+
+    #[test]
+    fn location_query_expands_state_and_preserves_country_codes() {
+        let springfield_config = config_for(&["-c", "Springfield", "--state", "IL"]);
+        let springfield = WeatherRequestParams::new(&springfield_config);
+        assert_eq!(springfield.location, "Springfield, Illinois, United States");
+
+        let toronto_config = config_for(&["-c", "Toronto, CA"]);
+        let toronto = WeatherRequestParams::new(&toronto_config);
+        assert_eq!(toronto.location, "Toronto, CA");
+    }
+
     #[test]
     fn test_parse_error() {
         const EXAMPLE_DATA: &str = r#"{"code":401001,"type":"Invalid Auth","message":"..."}"#;

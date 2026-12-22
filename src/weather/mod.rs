@@ -32,7 +32,8 @@ pub trait LookUpCity {
         client: &Client,
         config: &Config,
     ) -> Result<Location, RustormyError> {
-        let city = config.city().ok_or(RustormyError::NoLocationProvided)?;
+        config.city().ok_or(RustormyError::NoLocationProvided)?;
+        let cache_key = config.geocode_cache_key();
         // The cache is an optimization: any failure in it must not fail the lookup
         let cache = if config.use_geocoding_cache() {
             crate::cache::GeocodingCache::user()
@@ -43,13 +44,13 @@ pub trait LookUpCity {
         };
         if let Some(location) = cache
             .as_ref()
-            .and_then(|cache| cache.get(Self::GEOCODER, city, config.language()))
+            .and_then(|cache| cache.get(Self::GEOCODER, &cache_key, config.language()))
         {
             return Ok(location);
         }
         let location = self.lookup_city(client, config)?;
         if let Some(cache) = &cache {
-            cache.put(Self::GEOCODER, city, config.language(), &location);
+            cache.put(Self::GEOCODER, &cache_key, config.language(), &location);
         }
         Ok(location)
     }

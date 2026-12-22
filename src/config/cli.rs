@@ -10,6 +10,10 @@ pub struct Cli {
     #[arg(short = 'c', long)]
     pub city: Option<String>,
 
+    /// State or region of the city, such as California or CA
+    #[arg(short = 's', long)]
+    pub state: Option<String>,
+
     /// Latitude (required if city not provided)
     #[arg(short = 'y', long, allow_negative_numbers = true)]
     pub lat: Option<f64>,
