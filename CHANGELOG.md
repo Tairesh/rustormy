@@ -11,6 +11,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - With `--units imperial`, pressure is shown in inches of mercury (`29.92 inHg`). WeatherAPI and Tomorrow.io used to
   show the inHg value with an `hPa` label (`30 hPa`); the other providers showed hPa. In JSON output, `pressure` is
   now a decimal number in the selected unit system: hPa (`1013.0`) or inHg (`29.92`).
+- `--city` replaces the whole saved location. With coordinates in the config file, rustormy kept querying them and
+  labeled the result with the new city name. `--lat`/`--lon` replace a saved city the same way, so with
+  `show_city_name = true` they need `-c <label>` too.
+- With both `city` and coordinates in the config file, WeatherAPI, WorldWeatherOnline and Tomorrow.io query the
+  coordinates, like the other providers. They used to query the city name.
+- A `lat` without `lon`, or a `lon` without `lat`, is a configuration error. It used to be ignored when `city` was set.
 
 ## [0.5.4] - 2026-12-22
 

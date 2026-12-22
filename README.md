@@ -105,8 +105,11 @@ providers = ["tomorrow_io", "weather_api", "world_weather_online", "open_weather
 #### Location
 
 You can specify location either by `city` name or by `lat` and `lon` coordinates.
-If both are provided, coordinates will be used.
-You can skip this section to provide location via command line options.
+If both are provided, providers query the coordinates and `city` only labels the output (OpenWeatherMap, WeatherAPI,
+WorldWeatherOnline and Tomorrow.io show the place name they return instead).
+You can skip this section and pass the location on the command line: `--city`, or `--lat` with `--lon`, replaces the
+whole saved location. Showing the city name needs a city, so with `show_city_name = true` pass a label along with the
+coordinates: `rustormy -c Home --lat 51.5 --lon -0.12`.
 
 Example:
 

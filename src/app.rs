@@ -439,6 +439,30 @@ mod tests {
         }
     }
 
+    /// With a city label next to the coordinates every provider queries the coordinates.
+    #[test]
+    fn every_provider_queries_coordinates_when_city_is_a_label() {
+        for provider in PROVIDERS {
+            let (path, body) = city_exchange(provider).0.pop().unwrap();
+            let server = MockServer::start(&[(OK, body)]);
+            mock_app(
+                &server,
+                &[provider],
+                &["-c", "Home", "--lat=16.07", "--lon=108.22"],
+            )
+            .fetch_with_fallback()
+            .unwrap_or_else(|error| panic!("{provider:?}: {error}"));
+            let requests = server.requests();
+            assert_eq!(requests.len(), 1, "{provider:?}: {requests:?}");
+            let request_line = requests[0].lines().next().unwrap();
+            assert!(request_line.contains(path), "{provider:?}: {request_line}");
+            assert!(
+                request_line.contains("16.07") && !request_line.contains("Home"),
+                "{provider:?}: {request_line}"
+            );
+        }
+    }
+
     /// The log level is global and set once per process, so each level gets its own:
     /// the test starts itself again with `LEVEL_VAR` set.
     #[test]

@@ -17,7 +17,7 @@ struct WwoRequestParams<'a> {
 
 impl<'a> WwoRequestParams<'a> {
     pub fn new(config: &'a Config) -> Self {
-        let q = config.location_name();
+        let q = config.location_query();
         let lang = config.language().code();
 
         Self {

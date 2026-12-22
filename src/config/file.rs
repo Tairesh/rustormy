@@ -189,14 +189,9 @@ impl Config {
     }
 
     fn merge_cli(&mut self, cli: Cli) -> Result<(), RustormyError> {
-        if let Some(city) = cli.city {
-            self.city = Some(city);
-        }
-        if let Some(lat) = cli.lat {
-            self.lat = Some(lat);
-        }
-        if let Some(lon) = cli.lon {
-            self.lon = Some(lon);
+        // Location is one value: any location argument replaces the saved city and coordinates.
+        if cli.city.is_some() || cli.lat.is_some() || cli.lon.is_some() {
+            (self.city, self.lat, self.lon) = (cli.city, cli.lat, cli.lon);
         }
         if let Some(provider) = cli.provider {
             self.providers = vec![provider];
@@ -248,6 +243,12 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<(), RustormyError> {
+        if self.lat.is_some() != self.lon.is_some() {
+            return Err(RustormyError::InvalidConfiguration(
+                "Both lat and lon must be provided",
+            ));
+        }
+
         // Check if either city or coordinates are provided
         if self.city.is_none() && (self.lat.is_none() || self.lon.is_none()) {
             return Err(RustormyError::NoLocationProvided);
@@ -325,6 +326,12 @@ impl Config {
             },
             String::from,
         )
+    }
+
+    /// Location as a provider query: coordinates when set (`city` is then only a label), else city.
+    pub fn location_query(&self) -> String {
+        self.coordinates()
+            .map_or_else(|| self.location_name(), |(lat, lon)| format!("{lat},{lon}"))
     }
 
     pub fn live_mode(&self) -> bool {
@@ -1045,5 +1052,66 @@ live_mode_footer = false
         let mut config = Config::default();
         config.merge_cli(base_cli()).unwrap();
         assert_eq!(config.format.text_mode, TextMode::default());
+    }
+
+    fn saved(city: Option<&str>, coordinates: Option<(f64, f64)>) -> Config {
+        Config {
+            city: city.map(String::from),
+            lat: coordinates.map(|c| c.0),
+            lon: coordinates.map(|c| c.1),
+            ..Default::default()
+        }
+    }
+
+    fn with_args(config: Config, args: &[&str]) -> Result<Config, RustormyError> {
+        use clap::Parser;
+        config.with_cli(Cli::parse_from(["rustormy"].iter().chain(args)))
+    }
+
+    #[test]
+    fn cli_city_replaces_saved_location() {
+        let config =
+            with_args(saved(Some("Paris"), Some((48.85, 2.35))), &["-c", "London"]).unwrap();
+        assert_eq!(config.city(), Some("London"));
+        assert_eq!(config.coordinates(), None);
+    }
+
+    #[test]
+    fn cli_coordinates_replace_saved_city() {
+        let config = with_args(saved(Some("Paris"), None), &["--lat=51.5", "--lon=-0.12"]).unwrap();
+        assert_eq!(config.city(), None);
+        assert_eq!(config.coordinates(), Some((51.5, -0.12)));
+    }
+
+    #[test]
+    fn cli_without_location_keeps_saved_location() {
+        let config = with_args(saved(Some("Paris"), Some((48.85, 2.35))), &[]).unwrap();
+        assert_eq!(config.city(), Some("Paris"));
+        assert_eq!(config.coordinates(), Some((48.85, 2.35)));
+    }
+
+    #[test]
+    fn single_coordinate_fails_validation() {
+        for args in [["--lat=51.5"], ["--lon=-0.12"]] {
+            let result = with_args(saved(Some("Paris"), None), &args);
+            assert!(
+                matches!(result, Err(RustormyError::InvalidConfiguration(_))),
+                "{args:?}: {result:?}"
+            );
+        }
+        let mut config = saved(Some("Paris"), None);
+        config.lat = Some(51.5);
+        assert!(matches!(
+            config.validate(),
+            Err(RustormyError::InvalidConfiguration(_))
+        ));
+    }
+
+    #[test]
+    fn location_query_prefers_coordinates_over_city_label() {
+        let config = saved(Some("Home"), Some((51.5, -0.12)));
+        assert_eq!(config.location_query(), "51.5,-0.12");
+        assert_eq!(config.location_name(), "Home");
+        assert_eq!(saved(Some("Paris"), None).location_query(), "Paris");
     }
 }
