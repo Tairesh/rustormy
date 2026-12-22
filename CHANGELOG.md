@@ -22,6 +22,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A config file without `providers` uses `open_meteo`, as the README says. rustormy used to stop with
+  `At least one provider must be specified`.
 - A misspelled top-level option in the config file could make rustormy rewrite the file without it. rustormy now
   reports the error and leaves the file unchanged.
 - When rustormy migrates a config file from v0.3.4 or older, it saves the original as `config.toml.bak` and replaces

@@ -44,7 +44,7 @@ pub struct FormatterConfig {
 pub struct Config {
     /// List of providers to try in order (if the first fails, try the next, etc.)
     /// Example: `["open_meteo", "open_weather_map", "world_weather_online", "weather_api"]`
-    #[serde(default)]
+    #[serde(default = "default_providers")]
     providers: Vec<Provider>,
 
     /// API keys for various providers
@@ -96,6 +96,9 @@ pub struct Config {
     endpoints: Endpoints,
 }
 
+fn default_providers() -> Vec<Provider> {
+    vec![Provider::default()]
+}
 fn default_live_mode_interval() -> u64 {
     300
 }
@@ -109,7 +112,7 @@ fn default_connect_timeout() -> u64 {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            providers: vec![Provider::default()],
+            providers: default_providers(),
             api_keys: ApiKeys::default(),
             city: None,
             lat: None,
@@ -494,6 +497,9 @@ impl From<LegacyConfig> for Config {
             && !providers.contains(&provider)
         {
             providers.insert(0, provider);
+        }
+        if providers.is_empty() {
+            providers = default_providers();
         }
         let text_mode = if let Some(compact) = value.compact_mode {
             if compact {
@@ -1156,6 +1162,23 @@ live_mode_footer = false
             );
             assert_eq!(fs::read_to_string(&path).unwrap(), content);
             assert_eq!(file_names(&dir), ["config.toml"], "{content}");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn missing_providers_default_to_open_meteo() {
+        let dir = config_dir("default_provider");
+        let path = dir.join("config.toml");
+        // Modern and legacy
+        for content in [
+            "city = \"Paris\"\n",
+            "city = \"Paris\"\nunits = \"metric\"\n",
+        ] {
+            fs::write(&path, content).unwrap();
+            let config = Config::load_from_file(&path).unwrap().unwrap();
+            assert_eq!(config.providers, [Provider::OpenMeteo], "{content}");
+            config.validate().unwrap();
         }
         fs::remove_dir_all(dir).unwrap();
     }
