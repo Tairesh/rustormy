@@ -78,6 +78,11 @@ On Windows, it uses
 the [Known Folder](https://msdn.microsoft.com/en-us/library/windows/desktop/bb776911(v=vs.85).aspx) system.
 The configuration file will be located at `%APPDATA%\rustormy\config\config.toml`.
 
+If the configuration file contains an unknown option, `rustormy` reports an error and leaves the file unchanged.
+On first run, it converts a configuration file from v0.3.4 or older to the current format and saves the original
+next to it as `config.toml.bak`. If the file cannot be replaced, `rustormy` prints a warning, uses the old settings and
+tries again on the next run.
+
 ### Configuration file options
 
 #### Providers

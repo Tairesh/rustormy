@@ -171,6 +171,7 @@ impl Display for AnsiColor {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ColorTheme {
     pub label: AnsiColor,
     pub location: AnsiColor,

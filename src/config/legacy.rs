@@ -1,9 +1,9 @@
-use crate::config::{ApiKeys, FormatterConfig};
 use crate::models::{Language, OutputFormat, Provider, TextMode, Units};
 use serde::{Deserialize, Serialize};
 
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct LegacyConfig {
     /// Weather data provider (`open_meteo`, `open_weather_map`, `world_weather_online`, or `weather_api`)
     /// Deprecated, kept for migration purposes. Use `providers` instead.
@@ -14,10 +14,6 @@ pub struct LegacyConfig {
     /// Example: `["open_meteo", "open_weather_map", "world_weather_online", "weather_api"]`
     #[serde(default)]
     pub providers: Vec<Provider>,
-
-    /// API keys for different providers
-    #[serde(default)]
-    pub api_keys: Option<ApiKeys>,
 
     /// Deprecated, kept for migration purposes. Will fall back to `api_key_owm` if set.
     #[serde(default)]
@@ -46,10 +42,6 @@ pub struct LegacyConfig {
     /// Longitude (required if city not provided)
     #[serde(default)]
     pub lon: Option<f64>,
-
-    /// Configuration for output formatting
-    #[serde(default)]
-    pub format: Option<FormatterConfig>,
 
     /// Units for temperature and wind speed (`metric` or `imperial`)
     /// Deprecated, kept for migration purposes. Will fall back to `format.units` if set.
@@ -99,6 +91,10 @@ pub struct LegacyConfig {
     #[serde(default = "default_live_mode_interval")]
     pub live_mode_interval: u64, // in seconds, default to 300 (5 minutes)
 
+    /// Show key-hint footer in live mode (default: true)
+    #[serde(default = "default_live_mode_footer")]
+    pub live_mode_footer: bool,
+
     /// Align labels in text output to the right (`true` or `false`)
     /// (Note: only affects text output in `full` mode, not `compact` or `one_line` modes)
     /// Deprecated, kept for migration purposes. Will fall back to `format.align_right` if set.
@@ -111,7 +107,8 @@ pub struct LegacyConfig {
     pub use_geocoding_cache: bool,
 
     /// Verbosity level of output (0 = errors, 1 = warnings, 2 = info, 3 = debug)
-    #[serde(default)]
+    /// README of v0.3.0 and v0.3.1 called it `verbosity`
+    #[serde(default, alias = "verbosity")]
     pub verbose: u8,
 
     /// API HTTP client timeout in seconds
@@ -122,6 +119,9 @@ pub struct LegacyConfig {
 fn default_live_mode_interval() -> u64 {
     300
 }
+fn default_live_mode_footer() -> bool {
+    true
+}
 fn default_connect_timeout() -> u64 {
     10
 }
@@ -131,7 +131,6 @@ impl Default for LegacyConfig {
         Self {
             provider: None,
             providers: vec![Provider::default()],
-            api_keys: None,
             api_key: None,
             api_key_wwo: String::default(),
             api_key_owm: String::default(),
@@ -139,7 +138,6 @@ impl Default for LegacyConfig {
             city: None,
             lat: None,
             lon: None,
-            format: None,
             units: Units::default(),
             output_format: OutputFormat::default(),
             language: Language::default(),
@@ -150,6 +148,7 @@ impl Default for LegacyConfig {
             compact_mode: None,
             live_mode: false,
             live_mode_interval: default_live_mode_interval(),
+            live_mode_footer: default_live_mode_footer(),
             align_right: false,
             use_geocoding_cache: false,
             verbose: 0,
@@ -263,26 +262,6 @@ mod tests {
         assert!(config.format().use_colors);
         assert!(config.format().wind_in_degrees);
         assert!(config.format().align_right);
-    }
-
-    #[test]
-    fn test_legacy_config_keeps_api_keys() {
-        let legacy_config = LegacyConfig {
-            api_keys: Some(ApiKeys {
-                open_weather_map: "existing_owm_key".to_string(),
-                world_weather_online: "existing_wwo_key".to_string(),
-                weather_api: "existing_wa_key".to_string(),
-                ..Default::default()
-            }),
-            api_key_owm: "owm_key".to_string(),
-            api_key_wwo: "wwo_key".to_string(),
-            api_key_wa: "wa_key".to_string(),
-            ..Default::default()
-        };
-        let config = Config::from(legacy_config);
-        assert_eq!(config.api_keys().open_weather_map, "existing_owm_key");
-        assert_eq!(config.api_keys().world_weather_online, "existing_wwo_key");
-        assert_eq!(config.api_keys().weather_api, "existing_wa_key");
     }
 
     #[test]

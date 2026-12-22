@@ -9,7 +9,7 @@ pub enum RustormyError {
     ConfigNotFound(&'static str),
     #[error("Failed to read file: {0}")]
     ReadError(#[from] std::io::Error),
-    #[error("Failed to parse config file: {0}")]
+    #[error("Failed to parse config file: {}", describe_toml_error(.0))]
     ConfigParseError(#[from] toml::de::Error),
     #[error("Failed to save config file: {0}")]
     ConfigSaveError(#[from] toml::ser::Error),
@@ -38,6 +38,13 @@ pub enum RustormyError {
     JsonSerializeError(#[from] serde_json::Error),
     #[error("Failed to locate cache file: {0}")]
     CacheFindError(&'static str),
+}
+
+/// `Display` of a TOML error quotes the offending line, which may hold an API key. Keep the position and the message.
+fn describe_toml_error(error: &toml::de::Error) -> String {
+    let text = error.to_string();
+    let position = text.lines().next().unwrap_or_default();
+    format!("{position}: {}", error.message())
 }
 
 impl From<reqwest::Error> for RustormyError {

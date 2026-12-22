@@ -3,6 +3,7 @@ use crate::models::Provider;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ApiKeys {
     #[serde(default)]
     pub open_weather_map: String,

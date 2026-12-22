@@ -6,8 +6,25 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** rustormy no longer starts if `[format]`, `[format.color_theme]` or `[api_keys]` in the config file
+  contains an unknown option. It used to ignore such options, so a typo went unnoticed. The error names the option and
+  lists the valid ones.
+- **Breaking:** rustormy no longer starts if the config file mixes top-level options from v0.3.4 or older, such as
+  `units`, with a `[format]` or `[api_keys]` section. It used to drop some of those options without a warning. The
+  error says where to move them.
+- The `[api_keys]` section of the config file is optional.
+
 ### Fixed
 
+- A misspelled top-level option in the config file could make rustormy rewrite the file without it. rustormy now
+  reports the error and leaves the file unchanged.
+- When rustormy migrates a config file from v0.3.4 or older, it saves the original as `config.toml.bak` and replaces
+  the file atomically. If it cannot replace the file, it prints a warning, leaves the original in place and still uses
+  its settings.
+- A config file error shows the line number and the option with the problem. It used to print the whole file, including
+  API keys.
 - With `--units imperial`, pressure is shown in inches of mercury (`29.92 inHg`). WeatherAPI and Tomorrow.io used to
   show the inHg value with an `hPa` label (`30 hPa`); the other providers showed hPa. In JSON output, `pressure` is
   now a decimal number in the selected unit system: hPa (`1013.0`) or inHg (`29.92`).

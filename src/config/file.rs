@@ -4,7 +4,8 @@ use crate::errors::RustormyError;
 use crate::models::{ColorTheme, Language, OutputFormat, Provider, TextMode, Units};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 const CONFIG_FILE_HEADER: &str = "# Rustormy Configuration File
@@ -15,6 +16,7 @@ const CONFIG_FILE_HEADER: &str = "# Rustormy Configuration File
 
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FormatterConfig {
     #[serde(default)]
     pub output_format: OutputFormat,
@@ -46,6 +48,7 @@ pub struct Config {
     providers: Vec<Provider>,
 
     /// API keys for various providers
+    #[serde(default)]
     api_keys: ApiKeys,
 
     /// City name (required if lat/lon not provided)
@@ -155,18 +158,55 @@ impl Config {
         let content = fs::read_to_string(config_path)?;
         let (config, migrated) = Self::parse_config(&content)?;
         if migrated {
-            config.write_to_file(config_path)?;
+            // The settings are already in memory, so a file that cannot be replaced is not fatal.
+            // The logger is not initialized yet: its level comes from this config
+            if let Err(error) = config.replace_legacy_file(config_path, &content) {
+                eprintln!(
+                    "Warning: could not convert the old config file {}: {error}",
+                    config_path.display()
+                );
+            }
         }
         Ok(Some(config))
     }
 
+    /// Both formats reject unknown options, so a file that only parses as legacy is a genuine legacy config
     fn parse_config(content: &str) -> Result<(Self, bool), RustormyError> {
         match toml::from_str::<Self>(content) {
             Ok(config) => Ok((config, false)),
             Err(modern_err) => toml::from_str::<LegacyConfig>(content)
                 .map(|legacy| (Config::from(legacy), true))
-                .map_err(|_| RustormyError::ConfigParseError(modern_err)),
+                .map_err(|legacy_err| Self::explain_parse_error(content, modern_err, legacy_err)),
         }
+    }
+
+    /// Pick the error that helps the user when a file is valid in neither format
+    fn explain_parse_error(
+        content: &str,
+        modern_err: toml::de::Error,
+        legacy_err: toml::de::Error,
+    ) -> RustormyError {
+        let Ok(mut table) = toml::from_str::<toml::Table>(content) else {
+            return modern_err.into();
+        };
+        let format = table.remove("format");
+        let api_keys = table.remove("api_keys");
+        if format.is_none() && api_keys.is_none() {
+            // A legacy parser that stops elsewhere got past the old options, so its error is the real one
+            return if legacy_err.span() == modern_err.span() {
+                modern_err.into()
+            } else {
+                legacy_err.into()
+            };
+        }
+        if table.clone().try_into::<Self>().is_err() && table.try_into::<LegacyConfig>().is_ok() {
+            return RustormyError::InvalidConfiguration(
+                "the config file mixes options from v0.3.4 or older with the `[format]` or `[api_keys]` section. \
+                 Move display options such as `units` to `[format]`, keys such as `api_key_owm` to `[api_keys]`, \
+                 and `provider` to the `providers` list",
+            );
+        }
+        modern_err.into()
     }
 
     fn create_default_config_file(config_path: &Path) -> Result<Self, RustormyError> {
@@ -181,11 +221,42 @@ impl Config {
             fs::create_dir_all(parent)?;
         }
 
-        // Serialize and write config
-        let content = format!("{CONFIG_FILE_HEADER}\n{}", toml::to_string_pretty(self)?);
-        fs::write(config_path, content)?;
+        fs::write(config_path, self.to_file_content()?)?;
 
         Ok(())
+    }
+
+    fn to_file_content(&self) -> Result<String, RustormyError> {
+        Ok(format!(
+            "{CONFIG_FILE_HEADER}\n{}",
+            toml::to_string_pretty(self)?
+        ))
+    }
+
+    /// Atomically replace a legacy config file, keeping the original as `config.toml.bak`.
+    /// On any error the original file stays as it was.
+    fn replace_legacy_file(&self, config_path: &Path, original: &str) -> io::Result<()> {
+        let content = self.to_file_content().map_err(io::Error::other)?;
+        toml::from_str::<Self>(&content).map_err(io::Error::other)?;
+
+        // Renaming over a symlink would replace the link, not the file it points to
+        let path = fs::canonicalize(config_path)?;
+        let backup = path.with_extension("toml.bak");
+        match fs::read(&backup) {
+            // Left by an interrupted migration or by another instance migrating right now
+            Ok(existing) if existing == original.as_bytes() => {}
+            Ok(_) => {
+                return Err(io::Error::new(
+                    ErrorKind::AlreadyExists,
+                    format!("rename or remove the existing backup {}", backup.display()),
+                ));
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                write_atomically(&backup, original, &path)?;
+            }
+            Err(error) => return Err(error),
+        }
+        write_atomically(&path, &content, &path)
     }
 
     fn merge_cli(&mut self, cli: Cli) -> Result<(), RustormyError> {
@@ -380,6 +451,32 @@ impl Config {
     }
 }
 
+/// Write `path` through a temporary file with the permissions and owner of `like`: config files hold API keys
+fn write_atomically(path: &Path, content: &str, like: &Path) -> io::Result<()> {
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(format!(".{}.tmp", std::process::id()));
+    let temp = PathBuf::from(temp);
+    let result = (|| {
+        fs::copy(like, &temp)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, chown};
+            // Matters when root migrates a user's file. Others may not change the owner, which is fine
+            let owner = fs::metadata(like)?;
+            let _ = chown(&temp, Some(owner.uid()), Some(owner.gid()));
+        }
+        let mut file = File::create(&temp)?;
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
 impl From<LegacyConfig> for Config {
     fn from(value: LegacyConfig) -> Self {
         let mut providers = value.providers;
@@ -397,38 +494,30 @@ impl From<LegacyConfig> for Config {
         } else {
             value.text_mode
         };
-        let api_keys = if let Some(api_keys) = value.api_keys {
-            api_keys
-        } else {
-            ApiKeys {
-                open_weather_map: if value.api_key_owm.is_empty()
-                    && let Some(api_key) = value.api_key
-                {
-                    api_key
-                } else {
-                    value.api_key_owm
-                },
-                world_weather_online: value.api_key_wwo,
-                weather_api: value.api_key_wa,
-                weather_bit: String::default(),
-                tomorrow_io: String::default(),
-                open_uv: String::default(),
-            }
+        let api_keys = ApiKeys {
+            open_weather_map: if value.api_key_owm.is_empty()
+                && let Some(api_key) = value.api_key
+            {
+                api_key
+            } else {
+                value.api_key_owm
+            },
+            world_weather_online: value.api_key_wwo,
+            weather_api: value.api_key_wa,
+            weather_bit: String::default(),
+            tomorrow_io: String::default(),
+            open_uv: String::default(),
         };
-        let format = if let Some(format) = value.format {
-            format
-        } else {
-            FormatterConfig {
-                text_mode,
-                units: value.units,
-                output_format: value.output_format,
-                language: value.language,
-                show_city_name: value.show_city_name,
-                use_colors: value.use_colors,
-                wind_in_degrees: value.wind_in_degrees,
-                align_right: value.align_right,
-                color_theme: ColorTheme::default(),
-            }
+        let format = FormatterConfig {
+            text_mode,
+            units: value.units,
+            output_format: value.output_format,
+            language: value.language,
+            show_city_name: value.show_city_name,
+            use_colors: value.use_colors,
+            wind_in_degrees: value.wind_in_degrees,
+            align_right: value.align_right,
+            color_theme: ColorTheme::default(),
         };
 
         Self {
@@ -440,7 +529,7 @@ impl From<LegacyConfig> for Config {
             format,
             live_mode: value.live_mode,
             live_mode_interval: value.live_mode_interval,
-            live_mode_footer: default_live_mode_footer(),
+            live_mode_footer: value.live_mode_footer,
             use_geocoding_cache: value.use_geocoding_cache,
             verbose: value.verbose,
             connect_timeout: value.connect_timeout,
@@ -716,7 +805,8 @@ mod tests {
             provider: Some(Provider::OpenWeatherMap),
             ..Default::default()
         };
-        let config_file_path = std::env::temp_dir().join("test_legacy_config_file_migration.toml");
+        let dir = config_dir("test_legacy_config_file_migration");
+        let config_file_path = dir.join("config.toml");
         fs::write(
             &config_file_path,
             toml::to_string_pretty(&legacy_config).unwrap(),
@@ -741,7 +831,7 @@ mod tests {
             vec![Provider::OpenWeatherMap, Provider::default()]
         );
 
-        fs::remove_file(config_file_path).unwrap();
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -846,8 +936,8 @@ live_mode_footer = false
 
     #[test]
     fn test_load_from_almost_empty_legacy_config_file() {
-        let config_file_path =
-            std::env::temp_dir().join("test_load_from_almost_empty_legacy_config_file.toml");
+        let dir = config_dir("test_load_from_almost_empty_legacy_config_file");
+        let config_file_path = dir.join("config.toml");
         fs::write(
             &config_file_path,
             r#"
@@ -868,7 +958,7 @@ live_mode_footer = false
         let content = fs::read_to_string(&config_file_path).unwrap();
         assert!(content.starts_with(CONFIG_FILE_HEADER));
 
-        fs::remove_file(config_file_path).unwrap();
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1045,5 +1135,189 @@ live_mode_footer = false
         let mut config = Config::default();
         config.merge_cli(base_cli()).unwrap();
         assert_eq!(config.format.text_mode, TextMode::default());
+    }
+
+    /// Empty temp directory for a test that checks which files appear next to the config
+    fn config_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rustormy_{name}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn file_names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    const LEGACY_CONFIG: &str =
+        "city = \"Paris\"\nprovider = \"owm\"\napi_key = \"secret\"\nunits = \"imperial\"\n";
+
+    #[test]
+    fn unknown_option_fails_and_leaves_the_file_untouched() {
+        let dir = config_dir("unknown_option");
+        let path = dir.join("config.toml");
+        for content in [
+            "# comment\ncity = \"Paris\"\nmisspelled = true\n\n[api_keys]\n",
+            "city = \"Paris\"\n[format]\nmisspelled = true\n[api_keys]\n",
+            "[format.color_theme]\nlabel = \"Red\"\nlocation = \"Red\"\ntemperature = \"Red\"\nwind = \"Red\"\n\
+             precipitation = \"Red\"\npressure = \"Red\"\nhumidity = \"Red\"\nmisspelled = \"Red\"\n",
+            "city = \"Paris\"\n[api_keys]\nmisspelled = \"key\"\n",
+            // Legacy: the typo is named, not the old options around it
+            "api_key = \"secret\"\nmisspelled = true\nprovider = \"owm\"\n",
+            "provider = \"owm\"\nunits = \"metric\"\nmisspelled = true\n",
+        ] {
+            fs::write(&path, content).unwrap();
+            let error = Config::load_from_file(&path).expect_err(content);
+            assert!(
+                matches!(error, RustormyError::ConfigParseError(_)),
+                "{content}: {error}"
+            );
+            assert!(
+                error.to_string().contains("unknown field `misspelled`"),
+                "{content}: {error}"
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), content);
+            assert_eq!(file_names(&dir), ["config.toml"], "{content}");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn config_without_api_keys_is_not_rewritten() {
+        let dir = config_dir("without_api_keys");
+        let path = dir.join("config.toml");
+        let content = "city = \"Paris\"\n";
+        fs::write(&path, content).unwrap();
+        let config = Config::load_from_file(&path).unwrap().unwrap();
+        assert_eq!(config.city(), Some("Paris"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), content);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn migration_keeps_settings_and_a_backup() {
+        let dir = config_dir("migration_backup");
+        let path = dir.join("config.toml");
+        fs::write(&path, LEGACY_CONFIG).unwrap();
+        Config::load_from_file(&path).unwrap();
+
+        let migrated: Config = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(migrated.city(), Some("Paris"));
+        assert_eq!(migrated.providers, [Provider::OpenWeatherMap]);
+        assert_eq!(migrated.api_keys.open_weather_map, "secret");
+        assert_eq!(migrated.units(), Units::Imperial);
+        assert_eq!(file_names(&dir), ["config.toml", "config.toml.bak"]);
+        assert_eq!(
+            fs::read_to_string(dir.join("config.toml.bak")).unwrap(),
+            LEGACY_CONFIG
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn existing_backup_prevents_migration_but_not_startup() {
+        let dir = config_dir("existing_backup");
+        let path = dir.join("config.toml");
+        let backup = dir.join("config.toml.bak");
+        fs::write(&path, LEGACY_CONFIG).unwrap();
+        fs::write(&backup, "older backup").unwrap();
+        let config = Config::load_from_file(&path).unwrap().unwrap();
+        assert_eq!(config.units(), Units::Imperial);
+        assert_eq!(fs::read_to_string(&path).unwrap(), LEGACY_CONFIG);
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "older backup");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn old_options_next_to_modern_sections_are_explained() {
+        let dir = config_dir("mixed");
+        let path = dir.join("config.toml");
+        let content = "units = \"imperial\"\n[api_keys]\nopen_uv = \"secret\"\n";
+        fs::write(&path, content).unwrap();
+        let error = Config::load_from_file(&path).unwrap_err();
+        assert!(error.to_string().contains("`[format]`"), "{error}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), content);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn migration_reads_documented_verbosity_and_footer_options() {
+        let dir = config_dir("verbosity");
+        let path = dir.join("config.toml");
+        fs::write(
+            &path,
+            "units = \"metric\"\nverbosity = 2\nlive_mode_footer = false\n",
+        )
+        .unwrap();
+        let config = Config::load_from_file(&path).unwrap().unwrap();
+        assert_eq!(config.verbose(), 2);
+        assert!(!config.live_mode_footer());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Left by a migration that was interrupted, or by another instance migrating at the same time
+    #[test]
+    fn migration_reuses_an_identical_backup() {
+        let dir = config_dir("identical_backup");
+        let path = dir.join("config.toml");
+        fs::write(&path, LEGACY_CONFIG).unwrap();
+        fs::write(dir.join("config.toml.bak"), LEGACY_CONFIG).unwrap();
+        Config::load_from_file(&path).unwrap();
+        assert!(toml::from_str::<Config>(&fs::read_to_string(&path).unwrap()).is_ok());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_migration_keeps_settings_and_is_retried() {
+        let dir = config_dir("failed_migration");
+        let path = dir.join("config.toml");
+        fs::write(&path, LEGACY_CONFIG).unwrap();
+        // A directory in place of the temporary file makes writing it fail
+        let blocker = dir.join(format!("config.toml.{}.tmp", std::process::id()));
+        fs::create_dir(&blocker).unwrap();
+        let config = Config::load_from_file(&path).unwrap().unwrap();
+        assert_eq!(config.units(), Units::Imperial);
+        assert_eq!(fs::read_to_string(&path).unwrap(), LEGACY_CONFIG);
+
+        fs::remove_dir(&blocker).unwrap();
+        Config::load_from_file(&path).unwrap();
+        assert_eq!(file_names(&dir), ["config.toml", "config.toml.bak"]);
+        assert_eq!(
+            fs::read_to_string(dir.join("config.toml.bak")).unwrap(),
+            LEGACY_CONFIG
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn migration_keeps_symlink_and_permissions() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = config_dir("symlink");
+        let target_dir = dir.join("dotfiles");
+        fs::create_dir(&target_dir).unwrap();
+        let target = target_dir.join("config.toml");
+        fs::write(&target, LEGACY_CONFIG).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+        let link = dir.join("config.toml");
+        symlink(&target, &link).unwrap();
+
+        Config::load_from_file(&link).unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(file_names(&target_dir), ["config.toml", "config.toml.bak"]);
+        for name in ["config.toml", "config.toml.bak"] {
+            let mode = fs::metadata(target_dir.join(name))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600, "{name}");
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 }
