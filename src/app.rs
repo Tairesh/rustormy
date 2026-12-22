@@ -5,6 +5,7 @@ use crate::live::run as run_live;
 use crate::models::{Provider, Weather};
 use crate::weather::{GetWeather, GetWeatherProvider, enrich};
 use reqwest::blocking::Client;
+use std::sync::Arc;
 use std::time::Duration;
 
 pub struct App {
@@ -71,10 +72,11 @@ impl App {
         Err(last_error)
     }
 
-    pub fn run(&mut self) {
+    pub fn run(self) {
         if self.config.live_mode() {
-            if let Err(error) = run_live(self) {
-                self.formatter.display_error(&error);
+            let app = Arc::new(self);
+            if let Err(error) = run_live(&app) {
+                app.formatter.display_error(&error);
             }
             return;
         }

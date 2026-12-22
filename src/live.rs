@@ -7,7 +7,12 @@ use chrono::{DateTime, Local};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::{cursor, execute, terminal};
 use std::io::{self, Write};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+/// How often to check whether the refresh in flight has finished.
+const REFRESH_POLL: Duration = Duration::from_millis(100);
 
 fn write_payload<W: Write>(writer: &mut W, text: &str) -> io::Result<()> {
     for line in text.split_inclusive('\n') {
@@ -96,7 +101,7 @@ impl LiveState {
     }
 }
 
-pub fn run(app: &mut App) -> Result<(), RustormyError> {
+pub fn run(app: &Arc<App>) -> Result<(), RustormyError> {
     let level = app.config().verbose();
     let use_colors = app.config().format().use_colors;
     let _capture = crate::logging::init_with_capture(level, use_colors);
@@ -111,58 +116,81 @@ pub fn run(app: &mut App) -> Result<(), RustormyError> {
 
     let _terminal = TerminalGuard::enter()?;
     let mut stdout = io::stdout();
+    let show_footer = app.config().live_mode_footer();
+    let fetcher = Arc::clone(app);
+
+    event_loop(
+        &mut state,
+        Duration::from_secs(app.config().live_mode_interval()),
+        |timeout| {
+            if event::poll(timeout)? {
+                event::read().map(Some)
+            } else {
+                Ok(None)
+            }
+        },
+        |state| {
+            render(
+                &mut stdout,
+                app.formatter(),
+                &state.weather,
+                state.updated_at,
+                show_footer,
+                use_colors,
+                state.stale,
+            )
+        },
+        move || fetcher.fetch_with_fallback(),
+    )
+}
+
+/// Refreshes run on a detached thread, at most one at a time, so quitting never waits for one.
+/// `next_event` waits for a terminal event for at most the given time.
+fn event_loop(
+    state: &mut LiveState,
+    interval: Duration,
+    mut next_event: impl FnMut(Duration) -> io::Result<Option<Event>>,
+    mut draw: impl FnMut(&LiveState) -> io::Result<()>,
+    fetch: impl Fn() -> Result<Weather, RustormyError> + Clone + Send + 'static,
+) -> Result<(), RustormyError> {
+    draw(state)?;
+    let mut deadline = Instant::now() + interval;
+    let mut in_flight: Option<JoinHandle<_>> = None;
 
     loop {
-        let show_footer = app.config().live_mode_footer();
-        let use_colors = app.config().format().use_colors;
-        render(
-            &mut stdout,
-            app.formatter(),
-            &state.weather,
-            state.updated_at,
-            show_footer,
-            use_colors,
-            state.stale,
-        )?;
-
-        let interval = Duration::from_secs(app.config().live_mode_interval());
-        let deadline = Instant::now() + interval;
-
-        loop {
-            let remaining_wait = deadline.saturating_duration_since(Instant::now());
-            if remaining_wait.is_zero() {
-                break;
-            }
-            if event::poll(remaining_wait)? {
-                match event::read()? {
-                    Event::Key(KeyEvent {
-                        code,
-                        modifiers,
-                        kind: KeyEventKind::Press,
-                        ..
-                    }) => match (code, modifiers) {
-                        (KeyCode::Char('q') | KeyCode::Esc, _)
-                        | (KeyCode::Char('c'), KeyModifiers::CONTROL) => return Ok(()),
-                        (KeyCode::Char('r'), _) => break,
-                        _ => {}
-                    },
-                    Event::Resize(_, _) => {
-                        render(
-                            &mut stdout,
-                            app.formatter(),
-                            &state.weather,
-                            state.updated_at,
-                            show_footer,
-                            use_colors,
-                            state.stale,
-                        )?;
-                    }
-                    _ => {}
-                }
-            }
+        if let Some(refresh) = in_flight.take_if(|refresh| refresh.is_finished()) {
+            let result = refresh
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            state.refresh(result, Local::now());
+            draw(state)?;
+            // Also discards `r` presses made during the refresh.
+            deadline = Instant::now() + interval;
+        }
+        if in_flight.is_none() && Instant::now() >= deadline {
+            in_flight = Some(thread::spawn(fetch.clone()));
         }
 
-        state.refresh(app.fetch_with_fallback(), Local::now());
+        let wait = if in_flight.is_some() {
+            REFRESH_POLL
+        } else {
+            deadline.saturating_duration_since(Instant::now())
+        };
+        match next_event(wait)? {
+            Some(Event::Key(KeyEvent {
+                code,
+                modifiers,
+                kind: KeyEventKind::Press,
+                ..
+            })) => match (code, modifiers) {
+                (KeyCode::Char('q') | KeyCode::Esc, _)
+                | (KeyCode::Char('c'), KeyModifiers::CONTROL) => return Ok(()),
+                (KeyCode::Char('r'), _) => deadline = Instant::now(),
+                _ => {}
+            },
+            Some(Event::Resize(_, _)) => draw(state)?,
+            _ => {}
+        }
     }
 }
 
@@ -171,6 +199,132 @@ mod tests {
     use super::*;
     use crate::tests::sample_weather;
     use chrono::TimeZone;
+    use std::cell::RefCell;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc::{self, Receiver, Sender};
+
+    const HOUR: Duration = Duration::from_secs(3600);
+
+    /// A fetch that reports its start and then blocks until released.
+    /// The timeout only keeps a broken event loop from hanging the test.
+    struct BlockedFetch {
+        started: Receiver<()>,
+        release: Sender<()>,
+        finished: Arc<AtomicUsize>,
+    }
+
+    impl BlockedFetch {
+        fn new() -> (
+            Self,
+            impl Fn() -> Result<Weather, RustormyError> + Clone + Send + 'static,
+        ) {
+            let (started_tx, started) = mpsc::channel();
+            let (release, release_rx) = mpsc::channel();
+            let release_rx = Arc::new(Mutex::new(release_rx));
+            let finished = Arc::new(AtomicUsize::new(0));
+            let counter = Arc::clone(&finished);
+            let fetch = move || {
+                let _ = started_tx.send(());
+                let _ = release_rx
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5));
+                counter.fetch_add(1, Ordering::SeqCst);
+                let mut weather = sample_weather();
+                weather.description = "refreshed".to_string();
+                Ok(weather)
+            };
+            (
+                Self {
+                    started,
+                    release,
+                    finished,
+                },
+                fetch,
+            )
+        }
+
+        fn wait_started(&self) {
+            self.started.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+    }
+
+    fn key(code: KeyCode, modifiers: KeyModifiers) -> Event {
+        Event::Key(KeyEvent::new(code, modifiers))
+    }
+
+    #[test]
+    fn quit_keys_do_not_wait_for_refresh() {
+        for (code, modifiers) in [
+            (KeyCode::Char('q'), KeyModifiers::NONE),
+            (KeyCode::Esc, KeyModifiers::NONE),
+            (KeyCode::Char('c'), KeyModifiers::CONTROL),
+        ] {
+            let (blocked, fetch) = BlockedFetch::new();
+            let mut state = LiveState::new(sample_weather(), Local::now());
+            event_loop(
+                &mut state,
+                Duration::ZERO,
+                |_| {
+                    blocked.wait_started();
+                    Ok(Some(key(code, modifiers)))
+                },
+                |_| Ok(()),
+                fetch,
+            )
+            .unwrap();
+            assert_eq!(blocked.finished.load(Ordering::SeqCst), 0, "{code:?}");
+        }
+    }
+
+    #[test]
+    fn refresh_keys_are_ignored_while_refresh_is_in_flight() {
+        let (blocked, fetch) = BlockedFetch::new();
+        let mut state = LiveState::new(sample_weather(), Local::now());
+        let initial = state.weather.description.clone();
+        let draws = RefCell::new(Vec::new());
+        let mut step = 0;
+        event_loop(
+            &mut state,
+            HOUR,
+            |wait| {
+                step += 1;
+                let refresh = Some(key(KeyCode::Char('r'), KeyModifiers::NONE));
+                Ok(match step {
+                    1 | 3 => refresh,
+                    2 => {
+                        blocked.wait_started();
+                        refresh
+                    }
+                    4 => Some(Event::Resize(80, 24)),
+                    5 => {
+                        blocked.release.send(()).unwrap();
+                        None
+                    }
+                    _ if draws.borrow().last().unwrap() == "refreshed" => {
+                        // A queued second refresh would shorten the wait.
+                        assert!(wait > HOUR / 2, "{wait:?}");
+                        Some(key(KeyCode::Char('q'), KeyModifiers::NONE))
+                    }
+                    _ => {
+                        assert!(step < 5000, "refresh result was never shown");
+                        thread::sleep(Duration::from_millis(1));
+                        None
+                    }
+                })
+            },
+            |state| {
+                draws.borrow_mut().push(state.weather.description.clone());
+                Ok(())
+            },
+            fetch,
+        )
+        .unwrap();
+        assert_eq!(*draws.borrow(), [&initial, &initial, "refreshed"]);
+        assert_eq!(blocked.finished.load(Ordering::SeqCst), 1);
+        assert!(blocked.started.try_recv().is_err());
+    }
 
     #[test]
     fn refresh_retains_last_success_through_failures_and_recovers() {

@@ -1,6 +1,6 @@
 # rustormy
 
-Minimal and neofetch-like weather CLI with multiple data providers support, ASCI-icons, ANSI colors, localization and
+Minimal and neofetch-like weather CLI with multiple data providers support, ASCII icons, ANSI colors, localization and
 various output modes.
 
 [![Tests](https://github.com/Tairesh/rustormy/actions/workflows/tests.yml/badge.svg)](https://github.com/Tairesh/rustormy/actions/workflows/tests.yml)
@@ -26,7 +26,7 @@ various output modes.
     - [Tomorrow.io](https://www.tomorrow.io/weather-api/)
     - [OpenUV](https://www.openuv.io/) (for UV index data, can be used alongside any main weather provider)
 - Automatically fall back to the next provider if the primary one is unavailable (e.g., due to API limits)
-- Display current temperature, "feels like" temperature, weather conditions, wind speed and direction
+- Display current temperature, "feels like" temperature, weather conditions, wind speed and direction,
   humidity, precipitation, atmospheric pressure, dew point, and UV index (if supported by the provider)
 - Render ASCII art icons for weather conditions
 - Support ANSI colors in terminal output
@@ -123,10 +123,13 @@ lon = -0.1278
 Live mode can be enabled with `live_mode = true` to update weather data every `live_mode_interval` seconds
 (default is 300 seconds, i.e., 5 minutes). It uses the terminal's alternate screen buffer, so the original
 screen is restored on exit. While in live mode, press `q`, `Esc`, or `Ctrl+C` to quit, or `r` to force an
-immediate refresh.
+immediate refresh. The keys keep working during a refresh. Only one refresh runs at a time, so pressing `r`
+while one is running does nothing.
 
-A footer with key hints and the last-update timestamp is shown by default. Set `live_mode_footer = false`
-(or pass `--no-footer` on the command line) to hide it.
+A footer with key hints and the last-update timestamp is shown by default. If a refresh fails, the last reading
+stays on screen and the footer adds `(stale)`. Set `live_mode_footer = false` (or pass `--no-footer` on the
+command line) to hide the footer. This also hides the `(stale)` marker, so an outdated reading looks the same as
+a fresh one.
 
 ```toml
 live_mode = false
@@ -172,7 +175,9 @@ verbose = 0
 
 #### Connect timeout
 
-API HTTP client timeout in seconds (default is 10 seconds)
+Timeout for each HTTP request in seconds, from connecting to reading the full response (default is 10 seconds).
+One weather update can make several requests in a row (geocoding and weather for each provider it tries, then
+OpenUV), so it can take several times longer than this value.
 
 ```toml
 connect_timeout = 10
@@ -202,9 +207,9 @@ tomorrow_io = ""
 open_uv = ""
 ```
 
-(*) Note that OpenUV is not a standalone weather provider, but a supplemental module that fetches UV index data. If you
-provide an API key for OpenUV, it will be used to fetch UV index data and display it alongside other weather data even
-if the main weather provider does not provide UV index.
+(*) OpenUV only provides UV index data, so you can't use it as the main weather provider. If you provide an API key for
+OpenUV, `rustormy` will show the UV index alongside other weather data even if the main weather provider does not
+provide it.
 
 ---
 

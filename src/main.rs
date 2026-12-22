@@ -16,7 +16,7 @@ use app::App;
 use errors::RustormyError;
 
 fn main() -> Result<(), RustormyError> {
-    let mut app = App::new()?;
+    let app = App::new()?;
     app.run();
 
     Ok(())

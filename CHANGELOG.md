@@ -12,6 +12,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
   instead of moving on to the next provider.
 - An HTTP error status now always counts as a provider failure and triggers fallback. The error message shows the
   status together with the provider's explanation, e.g. `HTTP 401 Unauthorized: Invalid API key`.
+- Live mode responds to keys and terminal resizing during a refresh, so you can quit without waiting for slow
+  providers. Pressing `r` while a refresh is running does nothing.
 
 ### Security
 
