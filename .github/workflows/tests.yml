@@ -19,6 +19,11 @@ on:
       - '.github/workflows/tests.yml'
   workflow_dispatch:
   workflow_call:
+    inputs:
+      os:
+        description: "JSON array of runners"
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -28,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(inputs.os || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - name: "Checkout code"

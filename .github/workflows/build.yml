@@ -1,0 +1,65 @@
+name: build
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: "Runner to test and build on"
+        type: string
+        required: true
+      upload:
+        description: "Add the archive to the existing GitHub release"
+        type: boolean
+        default: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/tests.yml
+    with:
+      os: '["${{ inputs.os }}"]'
+
+  build:
+    needs: test
+    runs-on: ${{ inputs.os }}
+    steps:
+      - name: "Checkout code"
+        uses: actions/checkout@v7
+
+      - name: "Install Rust toolchain"
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
+
+      - name: "Build archive"
+        id: archive
+        uses: taiki-e/upload-rust-binary-action@v1
+        with:
+          bin: rustormy
+          archive: $bin-$tag-${{ runner.os }}
+          include: LICENSE,README.md
+          leading_dir: true
+          locked: true
+          # Only build here: the archive is uploaded after the smoke test.
+          dry-run: true
+          dry-run-intended: true
+
+      - name: "Smoke-test binary"
+        shell: bash
+        run: |
+          ./target/release/rustormy --version
+          ./target/release/rustormy --help
+
+      - name: "Store archive"
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ runner.os }}
+          path: ${{ steps.archive.outputs.tar || steps.archive.outputs.zip }}
+          if-no-files-found: error
+
+      - name: "Upload archive to release"
+        if: inputs.upload
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARCHIVE: ${{ steps.archive.outputs.tar || steps.archive.outputs.zip }}
+        run: gh release upload "$GITHUB_REF_NAME" "$ARCHIVE" --clobber
