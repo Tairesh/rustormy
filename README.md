@@ -92,7 +92,9 @@ Possible values: `open_meteo`, `open_weather_map`, `world_weather_online`, `weat
 `yr`.
 You can also use short names: `om`, `owm`, `wwo`, `wa`, `wb`, `ti`, `yr`, respectively.
 Note that all providers except `open_meteo` and `yr` require an API key.
-You can specify multiple providers in the `providers` array to try them in order.
+You can specify multiple providers in the `providers` array to try them in order. If a provider fails, can't find the
+city or has no API key, `rustormy` moves on to the next one (run with `-v` to see why). If all of them fail, the error
+lists every provider with its reason.
 
 Example:
 

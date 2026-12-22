@@ -1,4 +1,5 @@
 use crate::models::Provider;
+use std::fmt::Write;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -17,8 +18,10 @@ pub enum RustormyError {
     InvalidCoordinates { lat: f64, lon: f64 },
     #[error("No location provided. Please specify a city or coordinates.")]
     NoLocationProvided,
-    #[error("Missing API key for selected weather provider {0:?}")]
-    MissingApiKey(Provider),
+    #[error("Missing API key")]
+    MissingApiKey,
+    #[error("All weather providers failed:{}", format_attempts(.0))]
+    AllProvidersFailed(Vec<(Provider, RustormyError)>),
     #[error("Invalid configuration: {0}")]
     InvalidConfiguration(&'static str),
     #[error("HTTP request failed: {0}")]
@@ -38,6 +41,15 @@ pub enum RustormyError {
     JsonSerializeError(#[from] serde_json::Error),
     #[error("Failed to locate cache file: {0}")]
     CacheFindError(&'static str),
+}
+
+fn format_attempts(attempts: &[(Provider, RustormyError)]) -> String {
+    let mut text = String::new();
+    for (provider, error) in attempts {
+        // Writing to a String never fails.
+        let _ = write!(text, "\n  {provider:?}: {error}");
+    }
+    text
 }
 
 impl From<reqwest::Error> for RustormyError {

@@ -13,11 +13,7 @@ mod tests;
 mod weather;
 
 use app::App;
-use errors::RustormyError;
 
-fn main() -> Result<(), RustormyError> {
-    let app = App::new()?;
-    app.run();
-
-    Ok(())
+fn main() {
+    App::new().run();
 }

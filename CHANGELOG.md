@@ -6,8 +6,17 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- If a provider can't find the city, rustormy asks the next one. It used to stop with `City not found`.
+- A provider without an API key is skipped with a warning (`-v`). Startup fails only if every configured provider lacks
+  its key; one missing key used to be enough.
+- When all providers fail, the error lists each of them with its reason. It used to show only the last one.
+
 ### Fixed
 
+- Startup errors, such as an invalid configuration, are printed as readable text instead of Rust debug output,
+  or as `{"error": "..."}` with JSON output.
 - With `--units imperial`, pressure is shown in inches of mercury (`29.92 inHg`). WeatherAPI and Tomorrow.io used to
   show the inHg value with an `hPa` label (`30 hPa`); the other providers showed hPa. In JSON output, `pressure` is
   now a decimal number in the selected unit system: hPa (`1013.0`) or inHg (`29.92`).

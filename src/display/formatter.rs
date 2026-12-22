@@ -70,6 +70,16 @@ fn format_wind_value(speed: f64, direction: u16, unit: &str, in_degrees: bool) -
     }
 }
 
+pub fn display_error(output_format: OutputFormat, error: &RustormyError) -> ! {
+    if output_format == OutputFormat::Json {
+        let error_json = serde_json::json!({ "error": error.to_string() });
+        eprintln!("{error_json}");
+    } else {
+        eprintln!("Error: {error}");
+    }
+    std::process::exit(1);
+}
+
 impl WeatherFormatter {
     pub fn new(config: &Config) -> Self {
         Self {
@@ -89,13 +99,7 @@ impl WeatherFormatter {
     }
 
     pub fn display_error(&self, error: &RustormyError) -> ! {
-        if self.config.output_format == OutputFormat::Json {
-            let error_json = serde_json::json!({ "error": format!("{}", error) });
-            eprintln!("{error_json}");
-        } else {
-            eprintln!("Error: {error}");
-        }
-        std::process::exit(1);
+        display_error(self.config.output_format, error)
     }
 
     fn render_text(&self, weather: &Weather) -> String {

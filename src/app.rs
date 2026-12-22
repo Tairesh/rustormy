@@ -1,8 +1,8 @@
 use crate::config::{Cli, Config};
-use crate::display::formatter::WeatherFormatter;
+use crate::display::formatter::{WeatherFormatter, display_error};
 use crate::errors::RustormyError;
 use crate::live::run as run_live;
-use crate::models::{Provider, Weather};
+use crate::models::{OutputFormat, Provider, Weather};
 use crate::weather::{GetWeather, GetWeatherProvider, enrich};
 use reqwest::blocking::Client;
 use std::sync::Arc;
@@ -15,9 +15,21 @@ pub struct App {
 }
 
 impl App {
-    pub fn new() -> Result<App, RustormyError> {
+    /// Exits the process with an error message if the app can't start
+    pub fn new() -> Self {
         let cli = Cli::new();
-        let config = Config::load(&Config::user_path()?, cli)?;
+        let mut output_format = cli.output_format.unwrap_or_default();
+        Self::from_cli(cli, &mut output_format)
+            .unwrap_or_else(|error| display_error(output_format, &error))
+    }
+
+    /// Sets `output_format` as soon as the config file is read, so that later errors use it.
+    fn from_cli(cli: Cli, output_format: &mut OutputFormat) -> Result<Self, RustormyError> {
+        let config = Config::load(&Config::user_path()?)?;
+        if cli.output_format.is_none() {
+            *output_format = config.format().output_format;
+        }
+        let config = config.with_cli(cli)?;
         if !config.live_mode() {
             crate::logging::init(config.verbose(), config.format().use_colors);
         }
@@ -50,9 +62,9 @@ impl App {
         &self,
         mut fetch: impl FnMut(Provider) -> Result<Weather, RustormyError>,
     ) -> Result<Weather, RustormyError> {
-        let mut last_error = RustormyError::InvalidConfiguration("No weather providers configured");
+        let mut attempts = Vec::new();
         for &p in self.config.providers() {
-            match fetch(p) {
+            match self.config.api_keys().validate(p).and_then(|()| fetch(p)) {
                 Ok(mut weather) => {
                     enrich(&mut weather, &self.client, &self.config);
                     return Ok(weather);
@@ -61,15 +73,22 @@ impl App {
                     error @ (RustormyError::ApiReturnedError(_)
                     | RustormyError::HttpRequestFailed(_)
                     | RustormyError::HttpStatus { .. }
-                    | RustormyError::ResponseDecodeFailed(_)),
+                    | RustormyError::ResponseDecodeFailed(_)
+                    | RustormyError::CityNotFound(_)
+                    | RustormyError::MissingApiKey),
                 ) => {
                     crate::warn!("Provider {p:?} failed: {error}");
-                    last_error = error;
+                    attempts.push((p, error));
                 }
                 Err(error) => return Err(error),
             }
         }
-        Err(last_error)
+        if attempts.is_empty() {
+            return Err(RustormyError::InvalidConfiguration(
+                "No weather providers configured",
+            ));
+        }
+        Err(RustormyError::AllProvidersFailed(attempts))
     }
 
     pub fn run(self) {
@@ -144,10 +163,12 @@ mod tests {
         for expected in ["primary", "fallback", "primary recovered"] {
             assert_eq!(app.fetch_with(&mut fetch).unwrap().description, expected);
         }
-        assert!(matches!(
-            app.fetch_with(&mut fetch),
-            Err(RustormyError::ApiReturnedError(message)) if message == "fallback down"
-        ));
+        assert_eq!(
+            app.fetch_with(&mut fetch).unwrap_err().to_string(),
+            "All weather providers failed:\
+             \n  OpenMeteo: API returned an error: primary down\
+             \n  Yr: API returned an error: fallback down"
+        );
         assert_eq!(
             app.fetch_with(&mut fetch).unwrap().description,
             "primary recovered again"
@@ -188,12 +209,9 @@ mod tests {
         let mut attempts = Vec::new();
         let result = app.fetch_with(|provider| {
             attempts.push(provider);
-            Err(RustormyError::MissingApiKey(provider))
+            Err(RustormyError::NoLocationProvided)
         });
-        assert!(matches!(
-            result,
-            Err(RustormyError::MissingApiKey(Provider::OpenMeteo))
-        ));
+        assert!(matches!(result, Err(RustormyError::NoLocationProvided)));
         assert_eq!(attempts, [Provider::OpenMeteo]);
     }
 
@@ -262,6 +280,16 @@ mod tests {
         let args = ["rustormy"].iter().chain(location);
         let mut config = Config::default().with_cli(Cli::parse_from(args)).unwrap();
         config.set_providers(providers.to_vec());
+        let keys = config.api_keys_mut();
+        for key in [
+            &mut keys.open_weather_map,
+            &mut keys.world_weather_online,
+            &mut keys.weather_api,
+            &mut keys.weather_bit,
+            &mut keys.tomorrow_io,
+        ] {
+            *key = "fake-key".to_string();
+        }
         config.set_endpoints_base(server.url());
         App {
             client: local_client(),
@@ -360,9 +388,63 @@ mod tests {
         assert_paths(&server, &[path, fallback_path]);
 
         let server = MockServer::start(&[response]);
-        mock_app(&server, &[provider], COORDINATES)
+        let error = mock_app(&server, &[provider], COORDINATES)
             .fetch_with_fallback()
-            .unwrap_err()
+            .unwrap_err();
+        let RustormyError::AllProvidersFailed(mut attempts) = error else {
+            panic!("{provider:?}: {error:?}");
+        };
+        assert_eq!(attempts.len(), 1);
+        let (failed, error) = attempts.remove(0);
+        assert_eq!(failed, provider);
+        error
+    }
+
+    #[test]
+    fn city_unknown_to_one_geocoder_is_found_by_the_next() {
+        let (exchange, temperature) = city_exchange(Provider::OpenWeatherMap);
+        let server = MockServer::start(&[(OK, "{}"), (OK, exchange[0].1), (OK, exchange[1].1)]);
+        let weather = mock_app(
+            &server,
+            &[Provider::OpenMeteo, Provider::OpenWeatherMap],
+            &["-c", "Da Nang"],
+        )
+        .fetch_with_fallback()
+        .unwrap();
+        assert!((weather.temperature - temperature).abs() < 1e-9);
+        assert_paths(
+            &server,
+            &["open_meteo_geocoding", exchange[0].0, exchange[1].0],
+        );
+    }
+
+    #[test]
+    fn total_outage_reports_every_provider_and_skips_requests_without_api_key() {
+        let server = MockServer::start(&[
+            (OK, "{}"),
+            ("503 Service Unavailable", r#"{"message":"Try later"}"#),
+        ]);
+        let mut app = mock_app(
+            &server,
+            &[
+                Provider::WeatherApi,
+                Provider::OpenMeteo,
+                Provider::OpenWeatherMap,
+            ],
+            &["-c", "Nowhere"],
+        );
+        app.config.api_keys_mut().weather_api.clear();
+        assert_eq!(
+            app.fetch_with_fallback().unwrap_err().to_string(),
+            "All weather providers failed:\
+             \n  WeatherApi: Missing API key\
+             \n  OpenMeteo: City not found: Nowhere\
+             \n  OpenWeatherMap: HTTP 503 Service Unavailable: Try later"
+        );
+        assert_paths(
+            &server,
+            &["open_meteo_geocoding", "open_weather_map_geocoding"],
+        );
     }
 
     #[test]

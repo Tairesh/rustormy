@@ -124,11 +124,9 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Load the config file (created with defaults if missing) and apply CLI overrides
-    pub fn load(config_path: &Path, cli: Cli) -> Result<Self, RustormyError> {
-        Self::load_from_file(config_path)?
-            .unwrap_or_default()
-            .with_cli(cli)
+    /// Load the config file (created with defaults if missing), without validation
+    pub fn load(config_path: &Path) -> Result<Self, RustormyError> {
+        Ok(Self::load_from_file(config_path)?.unwrap_or_default())
     }
 
     /// Apply CLI overrides and validate the result
@@ -268,9 +266,14 @@ impl Config {
             ));
         }
 
-        // Check if API key is provided for every provider that requires one
-        for provider in &self.providers {
-            self.api_keys.validate(*provider)?;
+        // Providers without an API key are skipped at fetch time, but at least one must be usable
+        let missing_keys: Vec<_> = self
+            .providers
+            .iter()
+            .filter_map(|&p| self.api_keys.validate(p).err().map(|error| (p, error)))
+            .collect();
+        if missing_keys.len() == self.providers.len() {
+            return Err(RustormyError::AllProvidersFailed(missing_keys));
         }
 
         // Validate coordinates if provided
@@ -495,71 +498,31 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_missing_api_key_owm() {
-        let config = Config {
-            providers: vec![Provider::OpenMeteo, Provider::OpenWeatherMap],
+    fn missing_api_keys_fail_validation_only_without_a_usable_provider() {
+        let keyed = [
+            Provider::OpenWeatherMap,
+            Provider::WorldWeatherOnline,
+            Provider::WeatherApi,
+            Provider::WeatherBit,
+            Provider::TomorrowIo,
+        ];
+        let mut config = Config {
+            providers: keyed.to_vec(),
             city: Some("TestCity".to_string()),
             ..Default::default()
         };
-        let result = config.validate();
-        assert!(
-            matches!(
-                result,
-                Err(RustormyError::MissingApiKey(Provider::OpenWeatherMap))
-            ),
-            "Expected MissingApiKey error got {result:?}",
+        assert_eq!(
+            config.validate().unwrap_err().to_string(),
+            "All weather providers failed:\
+             \n  OpenWeatherMap: Missing API key\
+             \n  WorldWeatherOnline: Missing API key\
+             \n  WeatherApi: Missing API key\
+             \n  WeatherBit: Missing API key\
+             \n  TomorrowIo: Missing API key"
         );
-    }
 
-    #[test]
-    fn test_validate_missing_api_key_wwo() {
-        let config = Config {
-            providers: vec![Provider::WorldWeatherOnline],
-            city: Some("TestCity".to_string()),
-            ..Default::default()
-        };
-        let result = config.validate();
-        assert!(
-            matches!(
-                result,
-                Err(RustormyError::MissingApiKey(Provider::WorldWeatherOnline))
-            ),
-            "Expected MissingApiKey error got {result:?}",
-        );
-    }
-
-    #[test]
-    fn test_validate_missing_api_key_wa() {
-        let config = Config {
-            providers: vec![Provider::WeatherApi],
-            city: Some("TestCity".to_string()),
-            ..Default::default()
-        };
-        let result = config.validate();
-        assert!(
-            matches!(
-                result,
-                Err(RustormyError::MissingApiKey(Provider::WeatherApi))
-            ),
-            "Expected MissingApiKey error got {result:?}",
-        );
-    }
-
-    #[test]
-    fn test_validate_missing_api_key_wb() {
-        let config = Config {
-            providers: vec![Provider::WeatherBit],
-            city: Some("TestCity".to_string()),
-            ..Default::default()
-        };
-        let result = config.validate();
-        assert!(
-            matches!(
-                result,
-                Err(RustormyError::MissingApiKey(Provider::WeatherBit))
-            ),
-            "Expected MissingApiKey error got {result:?}",
-        );
+        config.providers.push(Provider::OpenMeteo);
+        config.validate().unwrap();
     }
 
     #[test]
@@ -844,7 +807,10 @@ live_mode_footer = false
             city: Some("Cli City".to_string()),
             ..base_cli()
         };
-        let config = Config::load(&config_file_path, cli).unwrap();
+        let config = Config::load(&config_file_path)
+            .unwrap()
+            .with_cli(cli)
+            .unwrap();
         assert_eq!(config.city(), Some("Cli City"));
         assert_eq!(config.connect_timeout(), 42);
 
