@@ -24,6 +24,13 @@ pub enum RustormyError {
     InvalidConfiguration(&'static str),
     #[error("HTTP request failed: {0}")]
     HttpRequestFailed(reqwest::Error),
+    #[error("HTTP {status}{}{detail}", if detail.is_empty() { "" } else { ": " })]
+    HttpStatus {
+        status: reqwest::StatusCode,
+        detail: String,
+    },
+    #[error("Failed to decode API response: {0}")]
+    ResponseDecodeFailed(serde_json::Error),
     #[error("City not found: {0}")]
     CityNotFound(String),
     #[error("API returned an error: {0}")]

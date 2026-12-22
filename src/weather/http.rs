@@ -4,10 +4,12 @@ use crate::logging::{Level, level_passes, state};
 use crate::models::{Location, Provider};
 use reqwest::blocking::RequestBuilder;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use std::fmt;
 use std::time::Instant;
 
 const BODY_LOG_LIMIT: usize = 1024;
+const ERROR_DETAIL_LIMIT: usize = 256;
 const TRUNCATED_MARKER: &str = "…[truncated]";
 /// Query parameters that carry provider API keys.
 const SECRET_QUERY_PARAMS: &[&str] = &["appid", "key", "apikey"];
@@ -96,6 +98,11 @@ impl fmt::Display for Op<'_> {
     }
 }
 
+/// Sends `request` and decodes the JSON body of a successful response.
+///
+/// Errors: `HttpRequestFailed` if the exchange itself failed, `HttpStatus` for any
+/// non-2xx status (whatever the body), `ResponseDecodeFailed` for a 2xx body that is
+/// not a valid `T`.
 pub fn get_json<T>(request: RequestBuilder, op: Op<'_>) -> Result<T, RustormyError>
 where
     T: DeserializeOwned,
@@ -111,21 +118,25 @@ where
     let start = level_passes(level, Level::Info).then(Instant::now);
     let response = request.send()?;
     let status = response.status();
-
-    let parsed: T = if level_passes(level, Level::Debug) {
-        let text = response.text()?;
-        crate::debug!("response body: {}", truncate_for_log(&text, BODY_LOG_LIMIT));
-        serde_json::from_str(&text)?
-    } else {
-        response.json()?
-    };
+    let body = response.bytes()?;
 
     if let Some(s) = start {
         let ms = s.elapsed().as_millis();
         crate::info!("{op} → {} in {}ms", status.as_u16(), ms);
     }
+    crate::debug!(
+        "response body: {}",
+        truncate_for_log(&String::from_utf8_lossy(&body), BODY_LOG_LIMIT)
+    );
 
-    Ok(parsed)
+    if !status.is_success() {
+        return Err(RustormyError::HttpStatus {
+            status,
+            detail: error_detail(&body),
+        });
+    }
+    // Not `?`: `From<serde_json::Error>` is for local JSON, which must not trigger fallback.
+    serde_json::from_slice(&body).map_err(RustormyError::ResponseDecodeFailed)
 }
 
 fn extract_url_for_log(request: &RequestBuilder) -> Option<String> {
@@ -156,6 +167,39 @@ pub(crate) fn redact_url(url: &mut reqwest::Url) {
         })
         .collect();
     url.query_pairs_mut().clear().extend_pairs(pairs);
+}
+
+/// Extracts the provider's explanation from an error response body, falling back to
+/// the (shortened) body itself when the format is unknown.
+fn error_detail(body: &[u8]) -> String {
+    serde_json::from_slice(body)
+        .ok()
+        .and_then(|json| provider_message(&json))
+        .unwrap_or_else(|| {
+            let text = String::from_utf8_lossy(body);
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            truncate_for_log(&text, ERROR_DETAIL_LIMIT)
+        })
+}
+
+/// Understands the error formats of all supported providers and `OpenUV`.
+fn provider_message(json: &Value) -> Option<String> {
+    if let Some(errors) = json["data"]["error"].as_array() {
+        let messages: Vec<_> = errors.iter().filter_map(|e| e["msg"].as_str()).collect();
+        return (!messages.is_empty()).then(|| messages.join(", "));
+    }
+    let error = &json["error"];
+    if let Some(message) = error.as_str() {
+        return Some(message.to_string());
+    }
+    let source = if error.is_object() { error } else { json };
+    let message = source["message"].as_str().or(source["reason"].as_str())?;
+    let kind = source["type"].as_str();
+    Some(match (source["code"].as_i64(), kind) {
+        (Some(code), Some(kind)) => format!("#{code} {kind}: {message}"),
+        (Some(code), None) => format!("#{code}: {message}"),
+        _ => message.to_string(),
+    })
 }
 
 fn truncate_for_log(s: &str, byte_limit: usize) -> String {
@@ -285,5 +329,117 @@ mod tests {
         let message = err.to_string();
         assert!(message.contains("key=***"), "{message}");
         assert!(!message.contains("SECRET"), "{message}");
+    }
+
+    /// Serves one raw HTTP response on localhost and runs `get_json` against it.
+    fn get_from_server(
+        status_line: &str,
+        content_length: usize,
+        body: &str,
+    ) -> Result<serde_json::Map<String, serde_json::Value>, RustormyError> {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let response = format!(
+            "HTTP/1.1 {status_line}\r\nContent-Length: {content_length}\r\nConnection: close\r\n\r\n{body}"
+        );
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 4096]).unwrap();
+            stream.write_all(response.as_bytes()).unwrap();
+        });
+        let client = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let result = get_json(client.get(url), Op::geocode(Provider::OpenMeteo, "London"));
+        server.join().unwrap();
+        result
+    }
+
+    #[test]
+    fn success_status_with_valid_json_is_parsed() {
+        let body = r#"{"a":1}"#;
+        let parsed = get_from_server("200 OK", body.len(), body).unwrap();
+        assert_eq!(parsed["a"], 1);
+    }
+
+    #[test]
+    fn success_status_with_undecodable_body_is_decode_error() {
+        for body in ["<html>", "[1]", ""] {
+            let err = get_from_server("200 OK", body.len(), body).unwrap_err();
+            assert!(
+                matches!(err, RustormyError::ResponseDecodeFailed(_)),
+                "{body:?}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn error_status_wins_over_decodable_body() {
+        let body = r#"{"message":"Invalid API key"}"#;
+        let err = get_from_server("401 Unauthorized", body.len(), body).unwrap_err();
+        assert!(matches!(err, RustormyError::HttpStatus { .. }), "{err:?}");
+        assert_eq!(err.to_string(), "HTTP 401 Unauthorized: Invalid API key");
+    }
+
+    #[test]
+    fn error_status_wins_over_undecodable_body() {
+        let err = get_from_server("502 Bad Gateway", 0, "").unwrap_err();
+        assert!(matches!(err, RustormyError::HttpStatus { .. }), "{err:?}");
+        assert_eq!(err.to_string(), "HTTP 502 Bad Gateway");
+    }
+
+    #[test]
+    fn interrupted_body_is_transport_error() {
+        let err = get_from_server("200 OK", 100, r#"{"a":1}"#).unwrap_err();
+        assert!(
+            matches!(err, RustormyError::HttpRequestFailed(_)),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn error_detail_keeps_each_provider_format() {
+        for (body, expected) in [
+            // Open-Meteo
+            (r#"{"error":true,"reason":"Bad latitude"}"#, "Bad latitude"),
+            // OpenWeatherMap
+            (
+                r#"{"cod":401,"message":"Invalid API key"}"#,
+                "Invalid API key",
+            ),
+            // WeatherAPI
+            (
+                r#"{"error":{"code":1006,"message":"No matching location found."}}"#,
+                "#1006: No matching location found.",
+            ),
+            // Tomorrow.io
+            (
+                r#"{"code":401001,"type":"Invalid Auth","message":"Bad key"}"#,
+                "#401001 Invalid Auth: Bad key",
+            ),
+            // Weatherbit, OpenUV
+            (r#"{"error":"Quota exceeded"}"#, "Quota exceeded"),
+            // World Weather Online
+            (
+                r#"{"data":{"error":[{"msg":"First"},{"msg":"Second"}]}}"#,
+                "First, Second",
+            ),
+            // Unknown JSON and plain text
+            (r#"{"oops":1}"#, r#"{"oops":1}"#),
+            ("Too many\n  requests\n", "Too many requests"),
+            ("", ""),
+        ] {
+            assert_eq!(error_detail(body.as_bytes()), expected, "{body}");
+        }
+    }
+
+    #[test]
+    fn error_detail_truncates_long_unknown_body() {
+        let detail = error_detail("x".repeat(5000).as_bytes());
+        assert_eq!(detail.len(), ERROR_DETAIL_LIMIT + TRUNCATED_MARKER.len());
     }
 }

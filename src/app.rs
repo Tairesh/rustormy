@@ -57,7 +57,9 @@ impl App {
                 }
                 Err(
                     error @ (RustormyError::ApiReturnedError(_)
-                    | RustormyError::HttpRequestFailed(_)),
+                    | RustormyError::HttpRequestFailed(_)
+                    | RustormyError::HttpStatus { .. }
+                    | RustormyError::ResponseDecodeFailed(_)),
                 ) => {
                     crate::warn!("Provider {p:?} failed: {error}");
                     last_error = error;
@@ -188,6 +190,37 @@ mod tests {
             Err(RustormyError::MissingApiKey(Provider::OpenMeteo))
         ));
         assert_eq!(attempts, [Provider::OpenMeteo]);
+    }
+
+    #[test]
+    fn bad_provider_response_falls_back() {
+        let json_error = || serde_json::from_str::<u8>("<html>").unwrap_err();
+        for error in [
+            RustormyError::HttpStatus {
+                status: reqwest::StatusCode::UNAUTHORIZED,
+                detail: "Invalid API key".to_string(),
+            },
+            RustormyError::ResponseDecodeFailed(json_error()),
+        ] {
+            let app = app(&[Provider::OpenMeteo, Provider::Yr]);
+            let mut error = Some(error);
+            let weather = app
+                .fetch_with(|_| error.take().map_or_else(|| Ok(reading("fallback")), Err))
+                .unwrap();
+            assert_eq!(weather.description, "fallback");
+        }
+    }
+
+    #[test]
+    fn local_json_error_does_not_try_fallback() {
+        let app = app(&[Provider::OpenMeteo, Provider::Yr]);
+        let mut attempts = 0;
+        let result = app.fetch_with(|_| {
+            attempts += 1;
+            Err(serde_json::from_str::<u8>("<html>").unwrap_err().into())
+        });
+        assert!(matches!(result, Err(RustormyError::JsonSerializeError(_))));
+        assert_eq!(attempts, 1);
     }
 
     #[test]

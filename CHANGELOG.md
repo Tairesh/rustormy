@@ -6,6 +6,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Verbosity no longer affects provider fallback. With `-vvv`, an unreadable provider response used to stop rustormy
+  instead of moving on to the next provider.
+- An HTTP error status now always counts as a provider failure and triggers fallback. The error message shows the
+  status together with the provider's explanation, e.g. `HTTP 401 Unauthorized: Invalid API key`.
+
 ### Security
 
 - rustormy masks API keys as `***` in `-vvv` request URLs and in HTTP error messages. Before this fix, a timeout or

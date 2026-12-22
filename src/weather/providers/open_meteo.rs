@@ -15,11 +15,13 @@ pub struct OpenMeteo {}
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum ApiResponse<T> {
-    Ok(T),
+    // First: untagged picks the first match, and `T` may accept an error payload too.
     Err {
+        #[serde(rename = "error")]
         _error: bool,
         reason: Option<String>,
     },
+    Ok(T),
 }
 
 impl<T> ApiResponse<T> {
@@ -263,6 +265,37 @@ mod tests {
     }
 
     #[test]
+    fn test_error_payload_keeps_reason() {
+        const ERROR: &str = r#"{"error":true,"reason":"Bad latitude"}"#;
+        let geocoding = serde_json::from_str::<ApiResponse<GeocodingResponse>>(ERROR)
+            .unwrap()
+            .into_result()
+            .map(|_| ());
+        let weather = serde_json::from_str::<ApiResponse<OpenMeteoResponse>>(ERROR)
+            .unwrap()
+            .into_result()
+            .map(|_| ());
+        for result in [geocoding, weather] {
+            assert!(
+                matches!(&result, Err(RustormyError::ApiReturnedError(reason)) if reason == "Bad latitude"),
+                "{result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_success_payload_is_not_an_error() {
+        serde_json::from_str::<ApiResponse<GeocodingResponse>>(GEOCODING_RESPONSE)
+            .unwrap()
+            .into_result()
+            .unwrap();
+        serde_json::from_str::<ApiResponse<OpenMeteoResponse>>(WEATHER_RESPONSE)
+            .unwrap()
+            .into_result()
+            .unwrap();
+    }
+
+    #[test]
     #[allow(clippy::float_cmp)]
     fn test_geocoding_into_location() {
         let data: GeocodingResponse = serde_json::from_str(GEOCODING_RESPONSE).unwrap();
@@ -316,10 +349,10 @@ mod tests {
     }
 
     #[test_case(
-        r#"{"_error": true, "reason": "Parameter out of range"}"#,
+        r#"{"error": true, "reason": "Parameter out of range"}"#,
         "Parameter out of range"
     )]
-    #[test_case(r#"{"_error": true}"#, "Unknown error")]
+    #[test_case(r#"{"error": true}"#, "Unknown error")]
     fn test_api_response_error(json: &str, expected_msg: &str) {
         let data: ApiResponse<OpenMeteoResponse> = serde_json::from_str(json).unwrap();
         match data.into_result() {
