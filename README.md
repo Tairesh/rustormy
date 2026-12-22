@@ -97,7 +97,9 @@ Possible values: `open_meteo`, `open_weather_map`, `world_weather_online`, `weat
 `yr`.
 You can also use short names: `om`, `owm`, `wwo`, `wa`, `wb`, `ti`, `yr`, respectively.
 Note that all providers except `open_meteo` and `yr` require an API key.
-You can specify multiple providers in the `providers` array to try them in order.
+You can specify multiple providers in the `providers` array to try them in order. If a provider fails, can't find the
+city or has no API key, `rustormy` moves on to the next one (run with `-v` to see why). If all of them fail, the error
+lists every provider with its reason.
 
 Example:
 
@@ -110,8 +112,11 @@ providers = ["tomorrow_io", "weather_api", "world_weather_online", "open_weather
 #### Location
 
 You can specify location either by `city` name or by `lat` and `lon` coordinates.
-If both are provided, coordinates will be used.
-You can skip this section to provide location via command line options.
+If both are provided, providers query the coordinates and `city` only labels the output (OpenWeatherMap, WeatherAPI,
+WorldWeatherOnline and Tomorrow.io show the place name they return instead).
+You can skip this section and pass the location on the command line: `--city`, or `--lat` with `--lon`, replaces the
+whole saved location. Showing the city name needs a city, so with `show_city_name = true` pass a label along with the
+coordinates: `rustormy -c Home --lat 51.5 --lon -0.12`.
 
 Example:
 

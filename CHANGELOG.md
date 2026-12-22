@@ -15,6 +15,10 @@ This project adheres to [Semantic Versioning](https://semver.org/).
   `units`, with a `[format]` or `[api_keys]` section. It used to drop some of those options without a warning. The
   error says where to move them.
 - The `[api_keys]` section of the config file is optional.
+- If a provider can't find the city, rustormy asks the next one. It used to stop with `City not found`.
+- A provider without an API key is skipped with a warning (`-v`). Startup fails only if every configured provider lacks
+  its key; one missing key used to be enough.
+- When all providers fail, the error lists each of them with its reason. It used to show only the last one.
 
 ### Fixed
 
@@ -25,9 +29,22 @@ This project adheres to [Semantic Versioning](https://semver.org/).
   its settings.
 - A config file error shows the line number and the option with the problem. It used to print the whole file, including
   API keys.
+- Startup errors, such as an invalid configuration, are printed as readable text instead of Rust debug output,
+  or as `{"error": "..."}` with JSON output.
 - With `--units imperial`, pressure is shown in inches of mercury (`29.92 inHg`). WeatherAPI and Tomorrow.io used to
   show the inHg value with an `hPa` label (`30 hPa`); the other providers showed hPa. In JSON output, `pressure` is
   now a decimal number in the selected unit system: hPa (`1013.0`) or inHg (`29.92`).
+- `--city` replaces the whole saved location. With coordinates in the config file, rustormy kept querying them and
+  labeled the result with the new city name. `--lat`/`--lon` replace a saved city the same way, so with
+  `show_city_name = true` they need `-c <label>` too.
+- With both `city` and coordinates in the config file, WeatherAPI, WorldWeatherOnline and Tomorrow.io query the
+  coordinates, like the other providers. They used to query the city name.
+- A `lat` without `lon`, or a `lon` without `lat`, is a configuration error. It used to be ignored when `city` was set.
+- The geocoding cache can no longer fail the weather request. With a corrupted cache entry or an unwritable cache
+  directory, rustormy logs a warning and asks the geocoder instead. A city name containing `/` used to fail the
+  request and is now cached like any other. Two rustormy processes writing the same entry at once can't leave it
+  half-written. Entries are also keyed by the geocoding provider, so cities cached by older versions are looked up
+  once more.
 
 ## [0.5.4] - 2026-12-22
 

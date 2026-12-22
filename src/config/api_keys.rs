@@ -32,7 +32,7 @@ impl ApiKeys {
         if has_api_key {
             Ok(())
         } else {
-            Err(RustormyError::MissingApiKey(provider))
+            Err(RustormyError::MissingApiKey)
         }
     }
 }

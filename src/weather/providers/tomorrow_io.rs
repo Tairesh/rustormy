@@ -18,7 +18,7 @@ struct WeatherRequestParams<'a> {
 impl<'a> WeatherRequestParams<'a> {
     pub fn new(config: &'a Config) -> Self {
         let apikey = &config.api_keys().tomorrow_io;
-        let location = config.location_name();
+        let location = config.location_query();
         let units = config.units();
 
         Self {

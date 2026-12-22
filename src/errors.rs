@@ -1,4 +1,6 @@
 use crate::models::Provider;
+use std::error::Error as _;
+use std::fmt::Write;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -17,11 +19,13 @@ pub enum RustormyError {
     InvalidCoordinates { lat: f64, lon: f64 },
     #[error("No location provided. Please specify a city or coordinates.")]
     NoLocationProvided,
-    #[error("Missing API key for selected weather provider {0:?}")]
-    MissingApiKey(Provider),
+    #[error("Missing API key")]
+    MissingApiKey,
+    #[error("All weather providers failed:{}", format_attempts(.0))]
+    AllProvidersFailed(Vec<(Provider, RustormyError)>),
     #[error("Invalid configuration: {0}")]
     InvalidConfiguration(&'static str),
-    #[error("HTTP request failed: {0}")]
+    #[error("HTTP request failed: {}", describe_http_error(.0))]
     HttpRequestFailed(reqwest::Error),
     #[error("HTTP {status}{}{detail}", if detail.is_empty() { "" } else { ": " })]
     HttpStatus {
@@ -45,6 +49,29 @@ fn describe_toml_error(error: &toml::de::Error) -> String {
     let text = error.to_string();
     let position = text.lines().next().unwrap_or_default();
     format!("{position}: {}", error.message())
+}
+
+fn format_attempts(attempts: &[(Provider, RustormyError)]) -> String {
+    let mut text = String::new();
+    for (provider, error) in attempts {
+        // Writing to a String never fails.
+        let _ = write!(text, "\n  {provider:?}: {error}");
+    }
+    text
+}
+
+/// A client that can't be built says just "builder error", so add the causes.
+fn describe_http_error(error: &reqwest::Error) -> String {
+    let mut text = error.to_string();
+    if error.is_builder() {
+        let mut source = error.source();
+        while let Some(cause) = source {
+            // Writing to a String never fails.
+            let _ = write!(text, ": {cause}");
+            source = cause.source();
+        }
+    }
+    text
 }
 
 impl From<reqwest::Error> for RustormyError {

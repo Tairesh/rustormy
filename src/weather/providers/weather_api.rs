@@ -20,7 +20,7 @@ struct WeatherApiRequest<'a> {
 
 impl<'a> WeatherApiRequest<'a> {
     pub fn new(config: &'a Config) -> Self {
-        let q = config.location_name();
+        let q = config.location_query();
         let lang = config.language().code();
 
         Self {

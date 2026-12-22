@@ -127,11 +127,9 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Load the config file (created with defaults if missing) and apply CLI overrides
-    pub fn load(config_path: &Path, cli: Cli) -> Result<Self, RustormyError> {
-        Self::load_from_file(config_path)?
-            .unwrap_or_default()
-            .with_cli(cli)
+    /// Load the config file (created with defaults if missing), without validation
+    pub fn load(config_path: &Path) -> Result<Self, RustormyError> {
+        Ok(Self::load_from_file(config_path)?.unwrap_or_default())
     }
 
     /// Apply CLI overrides and validate the result
@@ -260,14 +258,9 @@ impl Config {
     }
 
     fn merge_cli(&mut self, cli: Cli) -> Result<(), RustormyError> {
-        if let Some(city) = cli.city {
-            self.city = Some(city);
-        }
-        if let Some(lat) = cli.lat {
-            self.lat = Some(lat);
-        }
-        if let Some(lon) = cli.lon {
-            self.lon = Some(lon);
+        // Location is one value: any location argument replaces the saved city and coordinates.
+        if cli.city.is_some() || cli.lat.is_some() || cli.lon.is_some() {
+            (self.city, self.lat, self.lon) = (cli.city, cli.lat, cli.lon);
         }
         if let Some(provider) = cli.provider {
             self.providers = vec![provider];
@@ -319,6 +312,12 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<(), RustormyError> {
+        if self.lat.is_some() != self.lon.is_some() {
+            return Err(RustormyError::InvalidConfiguration(
+                "Both lat and lon must be provided",
+            ));
+        }
+
         // Check if either city or coordinates are provided
         if self.city.is_none() && (self.lat.is_none() || self.lon.is_none()) {
             return Err(RustormyError::NoLocationProvided);
@@ -338,9 +337,14 @@ impl Config {
             ));
         }
 
-        // Check if API key is provided for every provider that requires one
-        for provider in &self.providers {
-            self.api_keys.validate(*provider)?;
+        // Providers without an API key are skipped at fetch time, but at least one must be usable
+        let missing_keys: Vec<_> = self
+            .providers
+            .iter()
+            .filter_map(|&p| self.api_keys.validate(p).err().map(|error| (p, error)))
+            .collect();
+        if missing_keys.len() == self.providers.len() {
+            return Err(RustormyError::AllProvidersFailed(missing_keys));
         }
 
         // Validate coordinates if provided
@@ -396,6 +400,12 @@ impl Config {
             },
             String::from,
         )
+    }
+
+    /// Location as a provider query: coordinates when set (`city` is then only a label), else city.
+    pub fn location_query(&self) -> String {
+        self.coordinates()
+            .map_or_else(|| self.location_name(), |(lat, lon)| format!("{lat},{lon}"))
     }
 
     pub fn live_mode(&self) -> bool {
@@ -577,71 +587,31 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_missing_api_key_owm() {
-        let config = Config {
-            providers: vec![Provider::OpenMeteo, Provider::OpenWeatherMap],
+    fn missing_api_keys_fail_validation_only_without_a_usable_provider() {
+        let keyed = [
+            Provider::OpenWeatherMap,
+            Provider::WorldWeatherOnline,
+            Provider::WeatherApi,
+            Provider::WeatherBit,
+            Provider::TomorrowIo,
+        ];
+        let mut config = Config {
+            providers: keyed.to_vec(),
             city: Some("TestCity".to_string()),
             ..Default::default()
         };
-        let result = config.validate();
-        assert!(
-            matches!(
-                result,
-                Err(RustormyError::MissingApiKey(Provider::OpenWeatherMap))
-            ),
-            "Expected MissingApiKey error got {result:?}",
+        assert_eq!(
+            config.validate().unwrap_err().to_string(),
+            "All weather providers failed:\
+             \n  OpenWeatherMap: Missing API key\
+             \n  WorldWeatherOnline: Missing API key\
+             \n  WeatherApi: Missing API key\
+             \n  WeatherBit: Missing API key\
+             \n  TomorrowIo: Missing API key"
         );
-    }
 
-    #[test]
-    fn test_validate_missing_api_key_wwo() {
-        let config = Config {
-            providers: vec![Provider::WorldWeatherOnline],
-            city: Some("TestCity".to_string()),
-            ..Default::default()
-        };
-        let result = config.validate();
-        assert!(
-            matches!(
-                result,
-                Err(RustormyError::MissingApiKey(Provider::WorldWeatherOnline))
-            ),
-            "Expected MissingApiKey error got {result:?}",
-        );
-    }
-
-    #[test]
-    fn test_validate_missing_api_key_wa() {
-        let config = Config {
-            providers: vec![Provider::WeatherApi],
-            city: Some("TestCity".to_string()),
-            ..Default::default()
-        };
-        let result = config.validate();
-        assert!(
-            matches!(
-                result,
-                Err(RustormyError::MissingApiKey(Provider::WeatherApi))
-            ),
-            "Expected MissingApiKey error got {result:?}",
-        );
-    }
-
-    #[test]
-    fn test_validate_missing_api_key_wb() {
-        let config = Config {
-            providers: vec![Provider::WeatherBit],
-            city: Some("TestCity".to_string()),
-            ..Default::default()
-        };
-        let result = config.validate();
-        assert!(
-            matches!(
-                result,
-                Err(RustormyError::MissingApiKey(Provider::WeatherBit))
-            ),
-            "Expected MissingApiKey error got {result:?}",
-        );
+        config.providers.push(Provider::OpenMeteo);
+        config.validate().unwrap();
     }
 
     #[test]
@@ -927,7 +897,10 @@ live_mode_footer = false
             city: Some("Cli City".to_string()),
             ..base_cli()
         };
-        let config = Config::load(&config_file_path, cli).unwrap();
+        let config = Config::load(&config_file_path)
+            .unwrap()
+            .with_cli(cli)
+            .unwrap();
         assert_eq!(config.city(), Some("Cli City"));
         assert_eq!(config.connect_timeout(), 42);
 
@@ -1319,5 +1292,66 @@ live_mode_footer = false
             assert_eq!(mode & 0o777, 0o600, "{name}");
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn saved(city: Option<&str>, coordinates: Option<(f64, f64)>) -> Config {
+        Config {
+            city: city.map(String::from),
+            lat: coordinates.map(|c| c.0),
+            lon: coordinates.map(|c| c.1),
+            ..Default::default()
+        }
+    }
+
+    fn with_args(config: Config, args: &[&str]) -> Result<Config, RustormyError> {
+        use clap::Parser;
+        config.with_cli(Cli::parse_from(["rustormy"].iter().chain(args)))
+    }
+
+    #[test]
+    fn cli_city_replaces_saved_location() {
+        let config =
+            with_args(saved(Some("Paris"), Some((48.85, 2.35))), &["-c", "London"]).unwrap();
+        assert_eq!(config.city(), Some("London"));
+        assert_eq!(config.coordinates(), None);
+    }
+
+    #[test]
+    fn cli_coordinates_replace_saved_city() {
+        let config = with_args(saved(Some("Paris"), None), &["--lat=51.5", "--lon=-0.12"]).unwrap();
+        assert_eq!(config.city(), None);
+        assert_eq!(config.coordinates(), Some((51.5, -0.12)));
+    }
+
+    #[test]
+    fn cli_without_location_keeps_saved_location() {
+        let config = with_args(saved(Some("Paris"), Some((48.85, 2.35))), &[]).unwrap();
+        assert_eq!(config.city(), Some("Paris"));
+        assert_eq!(config.coordinates(), Some((48.85, 2.35)));
+    }
+
+    #[test]
+    fn single_coordinate_fails_validation() {
+        for args in [["--lat=51.5"], ["--lon=-0.12"]] {
+            let result = with_args(saved(Some("Paris"), None), &args);
+            assert!(
+                matches!(result, Err(RustormyError::InvalidConfiguration(_))),
+                "{args:?}: {result:?}"
+            );
+        }
+        let mut config = saved(Some("Paris"), None);
+        config.lat = Some(51.5);
+        assert!(matches!(
+            config.validate(),
+            Err(RustormyError::InvalidConfiguration(_))
+        ));
+    }
+
+    #[test]
+    fn location_query_prefers_coordinates_over_city_label() {
+        let config = saved(Some("Home"), Some((51.5, -0.12)));
+        assert_eq!(config.location_query(), "51.5,-0.12");
+        assert_eq!(config.location_name(), "Home");
+        assert_eq!(saved(Some("Paris"), None).location_query(), "Paris");
     }
 }
