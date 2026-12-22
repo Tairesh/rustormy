@@ -384,6 +384,43 @@ mod tests {
         }
     }
 
+    /// Metric pressure is whole hPa, imperial is inHg. Only Tomorrow.io changes its pressure field
+    /// with the requested units. The other providers answer with the same pressure field in both
+    /// unit systems (`WeatherApi` and WWO carry both units in one response, Yr is metric-only), so
+    /// their metric fixture serves both.
+    #[test]
+    fn every_provider_reports_pressure_in_hpa_or_inhg() {
+        for provider in PROVIDERS {
+            let (exchange, _) = city_exchange(provider);
+            let pressures = ["metric", "imperial"].map(|units| {
+                let responses: Vec<_> = exchange
+                    .iter()
+                    .map(|&(path, body)| match (path, units) {
+                        ("tomorrow_io", "imperial") => {
+                            (OK, fixture!("tomorrow_io_imperial_response"))
+                        }
+                        _ => (OK, body),
+                    })
+                    .collect();
+                let server = MockServer::start(&responses);
+                mock_app(&server, &[provider], &["-c", "Da Nang", "-u", units])
+                    .fetch_with_fallback()
+                    .unwrap_or_else(|error| panic!("{provider:?} {units}: {error}"))
+                    .pressure
+            });
+            let [hpa, inhg] = pressures;
+            assert!(
+                (950.0..=1050.0).contains(&hpa) && hpa.fract() == 0.0,
+                "{provider:?}: {hpa} hPa"
+            );
+            // Rounding to whole hPa and to 0.01 inHg drifts by at most 0.5 / 33.86 + 0.005 inHg.
+            assert!(
+                (inhg - hpa / 33.863_9).abs() < 0.025,
+                "{provider:?}: {hpa} hPa vs {inhg} inHg"
+            );
+        }
+    }
+
     #[test]
     fn http_error_status_falls_back_for_every_provider() {
         for provider in PROVIDERS {

@@ -59,7 +59,7 @@ impl WwoWeatherData {
             humidity: condition.humidity()?,
             dew_point: condition.dew_point(config.units())?,
             precipitation: condition.precipitation(config.units())?,
-            pressure: condition.pressure()?,
+            pressure: condition.pressure(config.units())?,
             wind_speed: condition.wind_speed(config.units())?,
             wind_direction: condition.wind_direction()?,
             uv_index: condition.uv_index()?,
@@ -209,10 +209,16 @@ impl WwoCurrentCondition {
         })
     }
 
-    fn pressure(&self) -> Result<u32, RustormyError> {
-        self.pressure
-            .parse::<u32>()
-            .map_err(|e| RustormyError::ApiReturnedError(format!("Invalid pressure value: {e:?}")))
+    /// Converts from mb: the API's `pressureInches` is a whole number.
+    fn pressure(&self, units: Units) -> Result<f64, RustormyError> {
+        let hpa = self.pressure.parse::<f64>().map_err(|e| {
+            RustormyError::ApiReturnedError(format!("Invalid pressure value: {e:?}"))
+        })?;
+
+        Ok(match units {
+            Units::Metric => hpa.round(),
+            Units::Imperial => tools::hpa_to_inhg(hpa),
+        })
     }
 
     fn wind_direction(&self) -> Result<u16, RustormyError> {

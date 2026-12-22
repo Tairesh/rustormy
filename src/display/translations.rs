@@ -413,6 +413,12 @@ static TRANSLATIONS: LazyLock<HashMap<&'static str, HashMap<&'static str, &'stat
         ["es"] => "hPa",
         ["ko"] => "hPa",
     },
+    "inHg" => {
+        ["en"] => "inHg",
+        ["ru"] => "дюйм рт. ст.",
+        ["es"] => "inHg",
+        ["ko"] => "inHg",
+    },
 };
 
 fn missing_keys_set() -> &'static Mutex<HashSet<&'static str>> {

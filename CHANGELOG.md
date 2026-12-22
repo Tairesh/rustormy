@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 See [Keep a Changelog](https://keepachangelog.com/) for details.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- With `--units imperial`, pressure is shown in inches of mercury (`29.92 inHg`). WeatherAPI and Tomorrow.io used to
+  show the inHg value with an `hPa` label (`30 hPa`); the other providers showed hPa. In JSON output, `pressure` is
+  now a decimal number in the selected unit system: hPa (`1013.0`) or inHg (`29.92`).
+
 ## [0.5.4] - 2026-12-22
 
 ### Fixed

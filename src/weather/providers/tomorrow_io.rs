@@ -78,6 +78,14 @@ struct WeatherValues {
 }
 
 impl WeatherValues {
+    /// The API reports pressure in the requested units: hPa or inHg.
+    fn pressure(&self, units: Units) -> f64 {
+        match units {
+            Units::Metric => self.pressure_surface_level.round(),
+            Units::Imperial => (self.pressure_surface_level * 100.0).round() / 100.0,
+        }
+    }
+
     pub fn icon(&self) -> WeatherConditionIcon {
         match self.weather_code {
             1000 => WeatherConditionIcon::Clear,
@@ -164,7 +172,6 @@ impl WeatherResponse {
                     + data.values.sleet_intensity
                     + data.values.snow_intensity
                     + data.values.freezing_rain_intensity;
-                let pressure = data.values.pressure_surface_level.round() as u32;
 
                 Ok(Weather {
                     temperature: data.values.temperature,
@@ -172,7 +179,7 @@ impl WeatherResponse {
                     humidity: data.values.humidity,
                     dew_point: data.values.dew_point,
                     precipitation,
-                    pressure,
+                    pressure: data.values.pressure(config.units()),
                     wind_speed: data.values.wind_speed,
                     wind_direction: data.values.wind_direction,
                     uv_index: Some((data.values.uv_index * 10.0).round() / 10.0),
@@ -250,7 +257,7 @@ mod test {
         assert_eq!(weather.humidity, 83);
         assert_eq!(weather.dew_point, 20.3);
         assert_eq!(weather.precipitation, 2.03);
-        assert_eq!(weather.pressure, 1012);
+        assert_eq!(weather.pressure, 1012.0);
         assert_eq!(weather.wind_speed, 5.4);
         assert_eq!(weather.wind_direction, 219);
         assert_eq!(weather.uv_index, Some(2.));

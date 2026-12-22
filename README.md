@@ -231,7 +231,7 @@ show_city_name = false
 align_right = false
 # If `wind_in_degrees` is set to true, wind direction will be shown in degrees (e.g., 270°) instead of arrows
 wind_in_degrees = false
-# Units can be `metric` (Celsius, m/s, mm) or `imperial` (Fahrenheit, mph, inches)
+# Units can be `metric` (Celsius, m/s, mm, hPa) or `imperial` (Fahrenheit, mph, inches, inHg)
 units = "metric"
 # Language codes: see `rustormy --help` for available codes
 language = "en"
@@ -271,7 +271,7 @@ Options:
   -p, --provider <PROVIDER>
           Weather data provider [possible values: om, owm, wwo, wa, wb, ti, yr]
   -u, --units <UNITS>
-          Units for temperature and wind speed [possible values: metric, imperial]
+          Units for temperature, wind speed, precipitation and pressure [possible values: metric, imperial]
   -o, --format <OUTPUT_FORMAT>
           Output format [possible values: text, json]
   -g, --lang <LANGUAGE>

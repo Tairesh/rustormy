@@ -3,7 +3,9 @@ use crate::config::Config;
 use crate::display::translations::ll;
 use crate::errors::RustormyError;
 use crate::models::{Language, Location, Provider, Units, Weather, WeatherConditionIcon};
-use crate::weather::tools::{apparent_temperature, c_to_f, dew_point, mm_to_inch, ms_to_mph};
+use crate::weather::tools::{
+    apparent_temperature, c_to_f, dew_point, hpa_to_inhg, mm_to_inch, ms_to_mph,
+};
 use crate::weather::{GetWeather, LookUpCity, http};
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
@@ -118,18 +120,20 @@ impl YrResponse {
             .precipitation_amount
             .unwrap_or_else(|| next_hours.details.precipitation_amount.unwrap_or(0.0));
 
-        let (temperature, feels_like, wind_speed, precipitation) = match units {
+        let (temperature, feels_like, wind_speed, precipitation, pressure) = match units {
             Units::Metric => (
                 details.air_temperature,
                 feels_like_c,
                 details.wind_speed,
                 precipitation_mm,
+                details.air_pressure_at_sea_level.round(),
             ),
             Units::Imperial => (
                 c_to_f(details.air_temperature),
                 c_to_f(feels_like_c),
                 ms_to_mph(details.wind_speed),
                 mm_to_inch(precipitation_mm),
+                hpa_to_inhg(details.air_pressure_at_sea_level),
             ),
         };
 
@@ -147,7 +151,7 @@ impl YrResponse {
             description,
             icon,
             humidity: details.relative_humidity.round() as u8,
-            pressure: details.air_pressure_at_sea_level.round() as u32,
+            pressure,
             dew_point: dew_point(temperature, details.relative_humidity, units),
             feels_like,
             precipitation,
@@ -560,8 +564,8 @@ mod test {
             "precipitation: {}",
             weather.precipitation
         );
-        // Humidity and pressure are unit-independent.
+        // Humidity is unit-independent; pressure is 984.9 hPa in inHg.
         assert_eq!(weather.humidity, 94);
-        assert_eq!(weather.pressure, 985);
+        assert_eq!(weather.pressure, 29.08);
     }
 }

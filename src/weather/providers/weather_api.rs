@@ -156,13 +156,11 @@ impl WeatherApiCurrent {
         }
     }
 
-    fn pressure(&self, units: Units) -> u32 {
-        let value = match units {
-            Units::Metric => self.pressure_mb,
+    fn pressure(&self, units: Units) -> f64 {
+        match units {
+            Units::Metric => self.pressure_mb.round(),
             Units::Imperial => self.pressure_in,
-        };
-
-        value.round() as u32
+        }
     }
 
     fn wind_speed(&self, units: Units) -> f64 {
@@ -312,7 +310,7 @@ mod tests {
         assert_eq!(weather.humidity, 74);
         assert_eq!(weather.dew_point, 19.8);
         assert_eq!(weather.precipitation, 0.04);
-        assert_eq!(weather.pressure, 1011);
+        assert_eq!(weather.pressure, 1011.0);
         assert_eq!(weather.wind_speed, 2.9); // 10.4 kph to m/s rounded to 1 decimal place
         assert_eq!(weather.wind_direction, 257);
         assert_eq!(weather.uv_index, Some(5.3));

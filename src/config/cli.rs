@@ -22,7 +22,7 @@ pub struct Cli {
     #[arg(short = 'p', long, value_enum)]
     pub provider: Option<Provider>,
 
-    /// Units for temperature and wind speed
+    /// Units for temperature, wind speed, precipitation and pressure
     #[arg(short = 'u', long)]
     pub units: Option<Units>,
 

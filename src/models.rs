@@ -80,7 +80,7 @@ pub struct Weather {
     pub humidity: u8,
     pub dew_point: f64,
     pub precipitation: f64,
-    pub pressure: u32,
+    pub pressure: f64,
     pub wind_speed: f64,
     pub wind_direction: u16,
     pub uv_index: Option<f64>,

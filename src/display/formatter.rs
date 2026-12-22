@@ -52,10 +52,13 @@ const fn wind_deg_to_symbol(deg: u16) -> &'static str {
     symbols[index]
 }
 
-fn unit_strings(units: Units, lang: Language) -> (&'static str, &'static str, &'static str) {
+fn unit_strings(
+    units: Units,
+    lang: Language,
+) -> (&'static str, &'static str, &'static str, &'static str) {
     match units {
-        Units::Metric => ("°C", ll(lang, "m/s"), ll(lang, "mm")),
-        Units::Imperial => ("°F", ll(lang, "mph"), ll(lang, "inch")),
+        Units::Metric => ("°C", ll(lang, "m/s"), ll(lang, "mm"), ll(lang, "hPa")),
+        Units::Imperial => ("°F", ll(lang, "mph"), ll(lang, "inch"), ll(lang, "inHg")),
     }
 }
 
@@ -109,7 +112,7 @@ impl WeatherFormatter {
 
     fn format_one_line(&self, weather: &Weather) -> String {
         let color_theme = &self.config.color_theme;
-        let (temp_unit, wind_unit, _) = unit_strings(self.config.units, self.config.language);
+        let (temp_unit, wind_unit, _, _) = unit_strings(self.config.units, self.config.language);
         let emoji = weather.icon.emoji(weather.is_day.unwrap_or(true));
         let mut temperature = format!("{:.1}{}", weather.temperature, temp_unit);
         if self.config.use_colors {
@@ -147,7 +150,8 @@ impl WeatherFormatter {
             self.config.show_city_name,
             self.config.language,
         );
-        let (temp_unit, wind_unit, precip_unit) = unit_strings(self.config.units, lang);
+        let (temp_unit, wind_unit, precip_unit, pressure_unit) =
+            unit_strings(self.config.units, lang);
         let is_day = weather.is_day.unwrap_or(true);
         let icon = if colors {
             weather.icon.colored_icon(is_day)
@@ -219,7 +223,7 @@ impl WeatherFormatter {
         output.push(make_line(
             icon[5],
             "Pressure",
-            format!("{} {}", weather.pressure, ll(lang, "hPa")),
+            format!("{} {pressure_unit}", weather.pressure),
             color_theme.pressure,
             &self.config,
         ));
@@ -261,7 +265,7 @@ mod tests {
             humidity: 60,
             dew_point: 14.34,
             precipitation: 0.5,
-            pressure: 1013,
+            pressure: 1013.0,
             wind_speed: 5.0,
             wind_direction: 90,
             uv_index: None,
@@ -578,6 +582,11 @@ mod tests {
             lines[4].contains("inch"),
             "Expected 'inch' in precipitation line, got '{}'",
             lines[4]
+        );
+        assert!(
+            lines[5].contains("inHg"),
+            "Expected 'inHg' in pressure line, got '{}'",
+            lines[5]
         );
     }
 

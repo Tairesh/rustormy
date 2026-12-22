@@ -116,6 +116,14 @@ impl WeatherResponseData {
         tools::dew_point(t, h, units)
     }
 
+    fn pressure(&self, units: Units) -> f64 {
+        let hpa = f64::from(self.main.pressure);
+        match units {
+            Units::Metric => hpa,
+            Units::Imperial => tools::hpa_to_inhg(hpa),
+        }
+    }
+
     pub fn into_weather(mut self, config: &Config, location: &Location) -> Weather {
         let location = Location::new(
             self.name.take().unwrap_or_else(|| location.name.clone()),
@@ -128,7 +136,7 @@ impl WeatherResponseData {
             humidity: self.main.humidity,
             dew_point: self.dew_point(config.units()),
             precipitation: self.precipitation(),
-            pressure: self.main.pressure,
+            pressure: self.pressure(config.units()),
             wind_speed: self.wind.speed,
             wind_direction: self.wind.deg,
             uv_index: None,

@@ -36,7 +36,7 @@ impl TestProvider {
             humidity,
             dew_point: tools::dew_point(temperature, f64::from(humidity), config.format().units),
             precipitation: 0.0,
-            pressure: 1013,
+            pressure: 1013.0,
             wind_speed: 5.0,
             wind_direction: 180,
             uv_index: None,

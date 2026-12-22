@@ -45,7 +45,7 @@ impl OpenMeteoResponse {
             humidity: self.current.humidity,
             dew_point: self.dew_point(config.units()),
             precipitation: self.current.precipitation,
-            pressure: self.current.pressure as u32,
+            pressure: self.pressure(config.units()),
             wind_speed: self.current.wind_speed,
             wind_direction: self.current.wind_direction,
             uv_index: None,
@@ -113,6 +113,13 @@ impl OpenMeteoResponse {
         let h = self.current.humidity.into();
 
         tools::dew_point(t, h, units)
+    }
+
+    fn pressure(&self, units: Units) -> f64 {
+        match units {
+            Units::Metric => self.current.pressure.round(),
+            Units::Imperial => tools::hpa_to_inhg(self.current.pressure),
+        }
     }
 }
 

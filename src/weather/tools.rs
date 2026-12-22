@@ -51,6 +51,11 @@ pub fn ms_to_mph(ms: f64) -> f64 {
     (ms * 2.236_936 * 10.0).round() / 10.0
 }
 
+/// Convert hPa to inches of mercury, rounded to 2 decimal places
+pub fn hpa_to_inhg(hpa: f64) -> f64 {
+    (hpa / 33.863_9 * 100.0).round() / 100.0
+}
+
 /// Convert mm to inches, rounded to 2 decimal places
 pub fn mm_to_inch(mm: f64) -> f64 {
     (mm / 25.4 * 100.0).round() / 100.0

@@ -43,7 +43,7 @@ mod tests {
             humidity: 0,
             dew_point: 0.0,
             precipitation: 0.0,
-            pressure: 0,
+            pressure: 0.0,
             wind_speed: 0.0,
             wind_direction: 0,
             uv_index: None,

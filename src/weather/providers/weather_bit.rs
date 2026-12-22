@@ -149,11 +149,14 @@ impl WeatherData {
         (self.uv * 10.).round() / 10.
     }
 
-    fn pressure(&self) -> u32 {
-        self.pres.round() as u32
+    fn pressure(&self, units: Units) -> f64 {
+        match units {
+            Units::Metric => self.pres.round(),
+            Units::Imperial => tools::hpa_to_inhg(self.pres),
+        }
     }
 
-    pub fn into_weather(self) -> Weather {
+    pub fn into_weather(self, units: Units) -> Weather {
         let is_day = Some(self.pod == "d");
         Weather {
             temperature: self.temp,
@@ -161,7 +164,7 @@ impl WeatherData {
             humidity: self.rh,
             dew_point: self.dewpt,
             precipitation: self.precip,
-            pressure: self.pressure(),
+            pressure: self.pressure(units),
             wind_speed: self.wind_spd,
             wind_direction: self.wind_dir,
             uv_index: Some(self.uv_index()),
@@ -202,7 +205,11 @@ impl GetWeather for WeatherBit {
                 if count == 0 || data.is_empty() {
                     return Err(RustormyError::CityNotFound(location.name));
                 }
-                Ok(data.into_iter().next().unwrap().into_weather())
+                Ok(data
+                    .into_iter()
+                    .next()
+                    .unwrap()
+                    .into_weather(config.units()))
             }
         }
     }
@@ -234,13 +241,13 @@ mod tests {
         match response {
             WeatherApiResponse::Ok { count, data } => {
                 assert_eq!(count, 1);
-                let weather = data.into_iter().next().unwrap().into_weather();
+                let weather = data.into_iter().next().unwrap().into_weather(Units::Metric);
                 assert_eq!(weather.temperature, 16.0);
                 assert_eq!(weather.feels_like, 15.0);
                 assert_eq!(weather.humidity, 70);
                 assert_eq!(weather.dew_point, 10.0);
                 assert_eq!(weather.precipitation, 0.0);
-                assert_eq!(weather.pressure, 1015);
+                assert_eq!(weather.pressure, 1015.0);
                 assert_eq!(weather.wind_speed, 3.5);
                 assert_eq!(weather.wind_direction, 180);
                 assert_eq!(weather.uv_index, Some(5.0));
@@ -286,7 +293,7 @@ mod tests {
         let response: WeatherApiResponse = serde_json::from_str(json_data).unwrap();
         match response {
             WeatherApiResponse::Ok { data, .. } => {
-                let weather = data.into_iter().next().unwrap().into_weather();
+                let weather = data.into_iter().next().unwrap().into_weather(Units::Metric);
                 assert_eq!(weather.is_day, Some(false));
             }
             WeatherApiResponse::Err { .. } => panic!("expected Ok"),
