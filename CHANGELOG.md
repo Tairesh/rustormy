@@ -29,8 +29,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Tomorrow.io finds two-part city queries such as `Paris, France` instead of failing with HTTP 400.
-- OpenWeatherMap labels a city lookup with the city it found, not the nearest place in its weather data
-  (`Columbia` for Springfield, California).
+- OpenWeatherMap labels a city lookup with the city it found, translated when its geocoder has the output language,
+  not the nearest place in its weather data (`Columbia` for Springfield, California).
 - A config file without `providers` uses `open_meteo`, as the README says. rustormy used to stop with
   `At least one provider must be specified`.
 - A misspelled top-level option in the config file could make rustormy rewrite the file without it. rustormy now

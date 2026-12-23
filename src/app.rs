@@ -545,6 +545,30 @@ mod tests {
         }
     }
 
+    /// `OpenWeatherMap` asks for five results for a region outside the US and takes the one in it.
+    #[test]
+    #[allow(clippy::float_cmp)]
+    fn open_weather_map_picks_the_city_in_the_region() {
+        const LONDONS: &str = r#"[
+            {"name": "London", "lat": 51.5, "lon": -0.13, "country": "GB", "state": "England"},
+            {"name": "London", "lat": 42.98, "lon": -81.25, "country": "CA", "state": "Ontario"}
+        ]"#;
+        let server = MockServer::start(&[
+            (OK, LONDONS),
+            (OK, fixture!("open_weather_map_weather_response")),
+        ]);
+        let weather = mock_app(
+            &server,
+            &[Provider::OpenWeatherMap],
+            &["-c", "London", "--state", "Ontario"],
+        )
+        .fetch_with_fallback()
+        .unwrap();
+        let request = server.requests().remove(0);
+        assert!(request.contains("q=London&limit=5&"), "{request}");
+        assert_eq!(weather.location.latitude, 42.98);
+    }
+
     #[test]
     fn city_not_found_names_the_state() {
         let server = MockServer::start(&[(OK, r#"{"results": []}"#)]);

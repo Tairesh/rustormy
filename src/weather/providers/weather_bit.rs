@@ -1,6 +1,6 @@
 use crate::config::Config;
 use crate::errors::RustormyError;
-use crate::location::PlaceQuery;
+use crate::location::{PlaceQuery, is_us};
 use crate::models::{Location, Provider, Units, Weather, WeatherConditionIcon};
 use crate::weather::{GetWeather, LookUpCity, http, tools};
 use reqwest::blocking::Client;
@@ -23,6 +23,7 @@ impl<'a> GeocodingApiRequest<'a> {
         let (city, state, country) = match place {
             PlaceQuery::City(city) => (city, None, None),
             PlaceQuery::Us { city, state } => (city, Some(state.code), Some("US")),
+            PlaceQuery::Regional { city, region } if is_us(region) => (city, None, Some("US")),
             PlaceQuery::Regional { city, region } => (city, Some(region), None),
         };
         Self {
@@ -239,6 +240,7 @@ mod tests {
 
     #[test_case(&["-c", "Springfield", "--state", "CA"], "Springfield", Some("CA"), Some("US"))]
     #[test_case(&["-c", "Toronto", "--state", "Ontario"], "Toronto", Some("Ontario"), None)]
+    #[test_case(&["-c", "Paris", "--state", "US"], "Paris", None, Some("US"))]
     #[test_case(&["-c", "Toronto, CA"], "Toronto, CA", None, None)]
     fn geocoding_request_sends_state_and_country(
         args: &[&str],

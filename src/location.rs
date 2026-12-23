@@ -127,7 +127,7 @@ impl<'a> PlaceQuery<'a> {
     }
 }
 
-fn is_us(value: &str) -> bool {
+pub(crate) fn is_us(value: &str) -> bool {
     ["US", "USA", "United States", "United States of America"]
         .iter()
         .any(|name| name.eq_ignore_ascii_case(value))

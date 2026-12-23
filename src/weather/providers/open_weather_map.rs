@@ -6,6 +6,7 @@ use crate::models::{Language, Location, Provider, Units, Weather, WeatherConditi
 use crate::weather::{GetWeather, LookUpCity, http, tools};
 use capitalize::Capitalize;
 use reqwest::blocking::Client;
+use std::collections::HashMap;
 
 #[derive(Debug, Default)]
 pub struct OpenWeatherMap {}
@@ -37,8 +38,9 @@ enum GeocodingApiResponse {
 }
 
 impl GeocodingApiResponse {
-    /// The first location, in `region` when given.
-    pub fn into_location(self, region: Option<&str>) -> Option<Location> {
+    /// The first location in `region` (a state, or a country code) when given, named in `lang`
+    /// when the geocoder knows it.
+    pub fn into_location(self, region: Option<&str>, lang: &str) -> Option<Location> {
         let GeocodingApiResponse::Ok(locations) = self else {
             return None;
         };
@@ -46,13 +48,17 @@ impl GeocodingApiResponse {
             .into_iter()
             .find(|location| {
                 region.is_none_or(|region| {
-                    location
-                        .state
-                        .as_deref()
-                        .is_some_and(|state| state.eq_ignore_ascii_case(region))
+                    [location.state.as_deref(), location.country.as_deref()]
+                        .into_iter()
+                        .flatten()
+                        .any(|name| name.eq_ignore_ascii_case(region))
                 })
             })
-            .map(Location::from)
+            .map(|mut location| Location {
+                name: location.local_names.remove(lang).unwrap_or(location.name),
+                latitude: location.lat,
+                longitude: location.lon,
+            })
     }
 }
 
@@ -62,17 +68,11 @@ struct GeocodingLocation {
     lon: f64,
     name: String,
     #[serde(default)]
+    local_names: HashMap<String, String>,
+    #[serde(default)]
     state: Option<String>,
-}
-
-impl From<GeocodingLocation> for Location {
-    fn from(loc: GeocodingLocation) -> Self {
-        Location {
-            name: loc.name,
-            latitude: loc.lat,
-            longitude: loc.lon,
-        }
-    }
+    #[serde(default)]
+    country: Option<String>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -245,7 +245,7 @@ impl LookUpCity for OpenWeatherMap {
         if let GeocodingApiResponse::Err { message } = data {
             return Err(RustormyError::ApiReturnedError(message));
         }
-        data.into_location(region)
+        data.into_location(region, config.language().code())
             .ok_or_else(|| RustormyError::CityNotFound(place.free_text()))
     }
 }
@@ -294,12 +294,28 @@ mod tests {
             {"name": "London", "lat": 42.98, "lon": -81.25, "country": "CA", "state": "Ontario"}
         ]"#;
         let parse = || serde_json::from_str::<GeocodingApiResponse>(LONDONS).unwrap();
-        assert_eq!(parse().into_location(None).unwrap().latitude, 51.5);
+        assert_eq!(parse().into_location(None, "en").unwrap().latitude, 51.5);
         assert_eq!(
-            parse().into_location(Some("ontario")).unwrap().latitude,
+            parse()
+                .into_location(Some("ontario"), "en")
+                .unwrap()
+                .latitude,
             42.98
         );
-        assert!(parse().into_location(Some("Texas")).is_none());
+        assert_eq!(
+            parse().into_location(Some("ca"), "en").unwrap().latitude,
+            42.98
+        );
+        assert!(parse().into_location(Some("Texas"), "en").is_none());
+    }
+
+    #[test_case("ru", "Москва")]
+    #[test_case("es", "Moscow")]
+    fn geocoding_names_the_city_in_the_language(lang: &str, expected: &str) {
+        const MOSCOW: &str = r#"[{"name": "Moscow", "local_names": {"ru": "Москва", "en": "Moscow"},
+            "lat": 55.75, "lon": 37.62, "country": "RU"}]"#;
+        let data: GeocodingApiResponse = serde_json::from_str(MOSCOW).unwrap();
+        assert_eq!(data.into_location(None, lang).unwrap().name, expected);
     }
 
     #[test]
