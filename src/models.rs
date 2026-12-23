@@ -123,6 +123,14 @@ pub enum Language {
     #[value(name = "ko")]
     #[serde(rename = "ko", alias = "Korean")]
     Korean,
+    #[value(name = "zh-tw", aliases = ["zh_tw", "zh-TW"])]
+    #[serde(
+        rename = "zh-tw",
+        alias = "zh_tw",
+        alias = "zh-TW",
+        alias = "Traditional Chinese"
+    )]
+    TraditionalChinese,
 }
 
 impl Language {
@@ -132,12 +140,14 @@ impl Language {
             Self::Russian => "ru",
             Self::Spanish => "es",
             Self::Korean => "ko",
+            Self::TraditionalChinese => "zh-TW",
         }
     }
 
     pub fn label_width(self) -> usize {
         match self {
             Self::Korean => 4,
+            Self::TraditionalChinese => 3,
             _ => 12,
         }
     }

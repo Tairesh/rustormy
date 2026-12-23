@@ -291,7 +291,7 @@ Options:
   -o, --format <OUTPUT_FORMAT>
           Output format [possible values: text, json]
   -g, --lang <LANGUAGE>
-          Language for weather output [possible values: en, ru, es, ko]
+          Language for weather output [possible values: en, ru, es, ko, zh-tw]
       --name
           Show city name in output
       --colors

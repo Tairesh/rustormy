@@ -1,6 +1,6 @@
 use crate::config::Config;
 use crate::errors::RustormyError;
-use crate::models::{Location, Provider, Units, Weather, WeatherConditionIcon};
+use crate::models::{Language, Location, Provider, Units, Weather, WeatherConditionIcon};
 use crate::weather::{GetWeather, http, tools};
 use reqwest::blocking::Client;
 
@@ -21,7 +21,10 @@ struct WeatherApiRequest<'a> {
 impl<'a> WeatherApiRequest<'a> {
     pub fn new(config: &'a Config) -> Self {
         let q = config.location_query();
-        let lang = config.language().code();
+        let lang = match config.language() {
+            Language::TraditionalChinese => "zh_tw",
+            language => language.code(),
+        };
 
         Self {
             key: &config.api_keys().weather_api,

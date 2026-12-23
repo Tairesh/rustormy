@@ -113,6 +113,7 @@ mod tests {
     use crate::mock_server::{MockServer, local_client};
     use crate::tests::{config_for, sample_weather};
     use std::collections::VecDeque;
+    use test_case::test_case;
 
     fn app(providers: &[Provider]) -> App {
         let mut config = Config::default();
@@ -545,19 +546,49 @@ mod tests {
         }
     }
 
-    /// `OpenWeatherMap` answers in English to `lang=ko`: its code for Korean is `kr`.
+    /// Providers answer in English to a language code they don't know, and each has its own codes.
+    #[test_case(Provider::OpenWeatherMap, "ko", "lang=kr")]
+    #[test_case(Provider::OpenWeatherMap, "zh-tw", "lang=zh_tw")]
+    #[test_case(Provider::WeatherApi, "zh-tw", "lang=zh_tw")]
+    #[test_case(Provider::WorldWeatherOnline, "zh-tw", "lang=zh_tw")]
+    #[test_case(Provider::WeatherBit, "zh-tw", "lang=zh-tw")]
+    fn weather_is_requested_by_the_language_code_of_the_provider(
+        provider: Provider,
+        lang: &str,
+        expected: &str,
+    ) {
+        let server = MockServer::start(&[(OK, "{}")]);
+        let location = ["--lat", "25.04", "--lon", "121.56", "-g", lang];
+        let _ = mock_app(&server, &[provider], &location).fetch_with_fallback();
+        let request = server.requests().remove(0);
+        let query = request.split([' ', '?', '&']).any(|part| part == expected);
+        assert!(query, "{request}");
+    }
+
+    /// The Open-Meteo geocoder knows Traditional Chinese only as `zh-TW`, in this very case.
     #[test]
-    fn open_weather_map_asks_for_korean_by_its_own_code() {
-        let server = MockServer::start(&[(OK, fixture!("open_weather_map_weather_response"))]);
-        mock_app(
+    fn open_meteo_geocodes_in_traditional_chinese() {
+        let server = MockServer::start(&[(OK, "{}")]);
+        let location = ["-c", "Taipei", "-g", "zh-tw"];
+        let _ = mock_app(&server, &[Provider::OpenMeteo], &location).fetch_with_fallback();
+        let request = server.requests().remove(0);
+        assert!(request.contains("language=zh-TW"), "{request}");
+    }
+
+    #[test]
+    fn open_weather_map_keeps_the_local_name_when_zh_is_simplified() {
+        let server = MockServer::start(&[
+            (OK, fixture!("open_weather_map_geocoding_response")),
+            (OK, fixture!("open_weather_map_weather_response")),
+        ]);
+        let weather = mock_app(
             &server,
             &[Provider::OpenWeatherMap],
-            &["--lat", "37.57", "--lon", "126.98", "-g", "ko"],
+            &["-c", "Da Nang", "-g", "zh-tw"],
         )
         .fetch_with_fallback()
         .unwrap();
-        let request = server.requests().remove(0);
-        assert!(request.contains("&lang=kr&"), "{request}");
+        assert_eq!(weather.location.name, "Đà Nẵng");
     }
 
     /// `OpenWeatherMap` asks for five results for a region outside the US and takes the one in it.

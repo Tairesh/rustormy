@@ -596,6 +596,20 @@ mod tests {
     use test_case::test_case;
 
     #[test]
+    fn traditional_chinese_is_accepted_in_every_spelling() {
+        use clap::ValueEnum;
+        for code in ["zh-tw", "zh_tw", "zh-TW"] {
+            let format: FormatterConfig =
+                toml::from_str(&format!("language = \"{code}\"")).unwrap();
+            assert_eq!(format.language, Language::TraditionalChinese);
+            assert_eq!(
+                Language::from_str(code, false),
+                Ok(Language::TraditionalChinese)
+            );
+        }
+    }
+
+    #[test]
     fn endpoints_are_not_written_to_config_file() {
         let toml = toml::to_string(&Config::default()).unwrap();
         assert!(!toml.contains("endpoints"), "{toml}");

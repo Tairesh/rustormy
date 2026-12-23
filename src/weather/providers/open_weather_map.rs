@@ -210,6 +210,7 @@ impl<'a> WeatherAPIRequest<'a> {
             // Korean is `kr` here, but `ko` in the geocoder's `local_names`
             lang: match config.language() {
                 Language::Korean => "kr",
+                Language::TraditionalChinese => "zh_tw",
                 language => language.code(),
             },
             appid: &config.api_keys().open_weather_map,
@@ -249,6 +250,7 @@ impl LookUpCity for OpenWeatherMap {
         if let GeocodingApiResponse::Err { message } = data {
             return Err(RustormyError::ApiReturnedError(message));
         }
+        // Keep the exact locale: `local_names.zh` can contain Simplified Chinese.
         data.into_location(region, config.language().code())
             .ok_or_else(|| RustormyError::CityNotFound(place.free_text()))
     }
@@ -315,8 +317,9 @@ mod tests {
 
     #[test_case("ru", "Москва")]
     #[test_case("es", "Moscow")]
+    #[test_case("zh-TW", "莫斯科")]
     fn geocoding_names_the_city_in_the_language(lang: &str, expected: &str) {
-        const MOSCOW: &str = r#"[{"name": "Moscow", "local_names": {"ru": "Москва", "en": "Moscow"},
+        const MOSCOW: &str = r#"[{"name": "Moscow", "local_names": {"ru": "Москва", "en": "Moscow", "zh-TW": "莫斯科"},
             "lat": 55.75, "lon": 37.62, "country": "RU"}]"#;
         let data: GeocodingApiResponse = serde_json::from_str(MOSCOW).unwrap();
         assert_eq!(data.into_location(None, lang).unwrap().name, expected);

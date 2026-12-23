@@ -18,7 +18,10 @@ struct WwoRequestParams<'a> {
 impl<'a> WwoRequestParams<'a> {
     pub fn new(config: &'a Config) -> Self {
         let q = config.location_query();
-        let lang = config.language().code();
+        let lang = match config.language() {
+            Language::TraditionalChinese => "zh_tw",
+            language => language.code(),
+        };
 
         Self {
             q,
@@ -113,6 +116,8 @@ struct WwoCurrentCondition {
     lang_es: Vec<WwoWeatherDesc>,
     #[serde(default, rename = "lang_ko")]
     lang_ko: Vec<WwoWeatherDesc>,
+    #[serde(default, rename = "lang_zh_tw")]
+    lang_zh_tw: Vec<WwoWeatherDesc>,
     windspeed_miles: String,
     windspeed_kmph: String,
     winddir_degree: String,
@@ -136,6 +141,7 @@ impl WwoCurrentCondition {
             Language::Russian => self.lang_ru.first(),
             Language::Spanish => self.lang_es.first(),
             Language::Korean => self.lang_ko.first(),
+            Language::TraditionalChinese => self.lang_zh_tw.first(),
         }
         .ok_or_else(|| {
             RustormyError::ApiReturnedError(

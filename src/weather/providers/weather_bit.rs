@@ -105,7 +105,10 @@ impl<'a> WeatherAPIRequest<'a> {
             lat: location.latitude,
             lon: location.longitude,
             key: &config.api_keys().weather_bit,
-            lang: config.language().code(),
+            lang: match config.language() {
+                Language::TraditionalChinese => "zh-tw",
+                language => language.code(),
+            },
             units,
         }
     }

@@ -11,6 +11,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - `--state` / `-s` and the config option `state` say which state or region a city is in, as in
   `rustormy -c Springfield --state CA`. A US state code or name means that state; any other value, such as `Ontario`,
   is a region. `-c "Springfield, CA, US"` and `-c "Springfield, CA" --state US` name the US state too.
+- Traditional Chinese: `--lang zh-tw` or `language = "zh-tw"` in the config.
 
 ### Changed
 
