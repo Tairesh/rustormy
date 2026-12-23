@@ -155,12 +155,11 @@ live_mode_footer = true
 
 #### Geocoding cache
 
-Geocoding cache can be enabled with `use_geocoding_cache = true` to cache
-previously looked up cities locally to avoid repeated API calls.
-For World Weather Online and WeatherAPI.com it stores the elevation of the city instead. Weather data is never cached.
+We recommend turning this on: rustormy then remembers the coordinates or elevation of each city you look up and makes
+fewer API requests next time. It is off by default. Weather data is never cached.
 
 ```toml
-use_geocoding_cache = false
+use_geocoding_cache = true
 ```
 
 ---
