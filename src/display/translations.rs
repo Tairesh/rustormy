@@ -276,9 +276,9 @@ static TRANSLATIONS: LazyLock<HashMap<&'static str, HashMap<&'static str, &'stat
     },
     "Flurries" => {
         ["en"] => "Flurries",
-        ["ru"] => "Поземок",
+        ["ru"] => "Небольшой снег",
         ["es"] => "Chubascos de nieve",
-        ["ko"] => "눈보라",
+        ["ko"] => "눈날림",
     },
     "Snow grains" => {
         ["en"] => "Snow grains",
@@ -369,6 +369,48 @@ static TRANSLATIONS: LazyLock<HashMap<&'static str, HashMap<&'static str, &'stat
         ["ru"] => "Гроза с сильным градом",
         ["es"] => "Tormenta con granizo intenso",
         ["ko"] => "강한 우박을 동반한 뇌우",
+    },
+    "Thunderstorm with hail" => {
+        ["en"] => "Thunderstorm with hail",
+        ["ru"] => "Гроза с градом",
+        ["es"] => "Tormenta con granizo",
+        ["ko"] => "우박을 동반한 뇌우",
+    },
+    "Mist" => {
+        ["en"] => "Mist",
+        ["ru"] => "Дымка",
+        ["es"] => "Neblina",
+        ["ko"] => "박무",
+    },
+    "Smoke" => {
+        ["en"] => "Smoke",
+        ["ru"] => "Дым",
+        ["es"] => "Humo",
+        ["ko"] => "연기",
+    },
+    "Haze" => {
+        ["en"] => "Haze",
+        ["ru"] => "Мгла",
+        ["es"] => "Calima",
+        ["ko"] => "연무",
+    },
+    "Dust" => {
+        ["en"] => "Dust",
+        ["ru"] => "Пыль",
+        ["es"] => "Polvo",
+        ["ko"] => "모래 먼지",
+    },
+    "Freezing fog" => {
+        ["en"] => "Freezing fog",
+        ["ru"] => "Ледяной туман",
+        ["es"] => "Niebla helada",
+        ["ko"] => "어는 안개",
+    },
+    "Unknown precipitation" => {
+        ["en"] => "Unknown precipitation",
+        ["ru"] => "Неизвестные осадки",
+        ["es"] => "Precipitación desconocida",
+        ["ko"] => "알 수 없는 강수",
     },
     "Unknown" => {
         ["en"] => "Unknown",

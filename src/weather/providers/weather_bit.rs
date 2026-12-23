@@ -1,7 +1,8 @@
 use crate::config::Config;
+use crate::display::translations::ll;
 use crate::errors::RustormyError;
 use crate::location::{PlaceQuery, is_us};
-use crate::models::{Location, Provider, Units, Weather, WeatherConditionIcon};
+use crate::models::{Language, Location, Provider, Units, Weather, WeatherConditionIcon};
 use crate::weather::{GetWeather, LookUpCity, http, tools};
 use reqwest::blocking::Client;
 
@@ -173,7 +174,7 @@ impl WeatherData {
         }
     }
 
-    pub fn into_weather(self, units: Units) -> Weather {
+    pub fn into_weather(self, units: Units, lang: Language) -> Weather {
         let is_day = Some(self.pod == "d");
         Weather {
             temperature: self.temp,
@@ -187,7 +188,7 @@ impl WeatherData {
             uv_index: Some(self.uv_index()),
             is_day,
             icon: self.weather.icon(),
-            description: self.weather.description,
+            description: self.weather.description(lang),
             location: Location::new(self.city_name, self.lat, self.lon),
         }
     }
@@ -203,6 +204,49 @@ struct WeatherDescription {
 impl WeatherDescription {
     fn icon(&self) -> WeatherConditionIcon {
         tools::owm_code_to_icon(self.code)
+    }
+
+    /// Weatherbit has no Korean and answers in English to `lang=ko`, so Korean comes from our table.
+    fn description(self, lang: Language) -> String {
+        if lang != Language::Korean {
+            return self.description;
+        }
+        let key = match self.code {
+            200..=232 => "Thunderstorm",
+            233 => "Thunderstorm with hail",
+            300 => "Light drizzle",
+            301 => "Drizzle",
+            302 => "Dense drizzle",
+            500 => "Light rain",
+            501 => "Moderate rain",
+            502 => "Heavy rain",
+            511 => "Freezing rain",
+            520 => "Slight rain showers",
+            521 => "Moderate rain showers",
+            522 => "Violent rain showers",
+            600 => "Light snow",
+            601 => "Snow",
+            602 => "Heavy snow",
+            610 | 611 => "Sleet",
+            612 => "Heavy sleet",
+            621 => "Snow showers",
+            622 => "Heavy snow showers",
+            623 => "Flurries",
+            700 => "Mist",
+            711 => "Smoke",
+            721 => "Haze",
+            731 => "Dust",
+            741 => "Fog",
+            751 => "Freezing fog",
+            800 => "Clear",
+            801 => "Mostly clear",
+            802 => "Partly cloudy",
+            803 => "Mostly cloudy",
+            804 => "Overcast",
+            900 => "Unknown precipitation",
+            _ => return self.description,
+        };
+        ll(lang, key).to_string()
     }
 }
 
@@ -226,7 +270,7 @@ impl GetWeather for WeatherBit {
                     .into_iter()
                     .next()
                     .unwrap()
-                    .into_weather(config.units()))
+                    .into_weather(config.units(), config.language()))
             }
         }
     }
@@ -256,6 +300,38 @@ mod tests {
         );
     }
 
+    fn describe(code: u32, lang: Language) -> String {
+        let description = "Broken clouds".to_string();
+        WeatherDescription { description, code }.description(lang)
+    }
+
+    #[test_case(233, WeatherConditionIcon::Thunderstorm)]
+    #[test_case(623, WeatherConditionIcon::LightSnow)]
+    #[test_case(700, WeatherConditionIcon::Fog)]
+    fn codes_missing_from_open_weather_map_have_icons(code: u32, icon: WeatherConditionIcon) {
+        assert_eq!(tools::owm_code_to_icon(code), icon);
+    }
+
+    /// The codes are the whole list from <https://www.weatherbit.io/api/codes>.
+    #[test]
+    fn every_code_is_described_in_korean() {
+        for code in [
+            200, 201, 202, 230, 231, 232, 233, 300, 301, 302, 500, 501, 502, 511, 520, 521, 522,
+            600, 601, 602, 610, 611, 612, 621, 622, 623, 700, 711, 721, 731, 741, 751, 800, 801,
+            802, 803, 804, 900,
+        ] {
+            let description = describe(code, Language::Korean);
+            assert!(!description.is_ascii(), "{code}: {description}");
+        }
+        assert_eq!(describe(721, Language::Korean), "연무");
+    }
+
+    #[test_case(803, Language::Russian; "language the API translates to")]
+    #[test_case(999, Language::Korean; "unlisted code")]
+    fn description_of_the_api_is_kept(code: u32, lang: Language) {
+        assert_eq!(describe(code, lang), "Broken clouds");
+    }
+
     #[test]
     #[allow(clippy::float_cmp)]
     fn test_parse_city_lookup_response() {
@@ -278,7 +354,11 @@ mod tests {
         match response {
             WeatherApiResponse::Ok { count, data } => {
                 assert_eq!(count, 1);
-                let weather = data.into_iter().next().unwrap().into_weather(Units::Metric);
+                let weather = data
+                    .into_iter()
+                    .next()
+                    .unwrap()
+                    .into_weather(Units::Metric, Language::English);
                 assert_eq!(weather.temperature, 16.0);
                 assert_eq!(weather.feels_like, 15.0);
                 assert_eq!(weather.humidity, 70);
@@ -330,7 +410,11 @@ mod tests {
         let response: WeatherApiResponse = serde_json::from_str(json_data).unwrap();
         match response {
             WeatherApiResponse::Ok { data, .. } => {
-                let weather = data.into_iter().next().unwrap().into_weather(Units::Metric);
+                let weather = data
+                    .into_iter()
+                    .next()
+                    .unwrap()
+                    .into_weather(Units::Metric, Language::English);
                 assert_eq!(weather.is_day, Some(false));
             }
             WeatherApiResponse::Err { .. } => panic!("expected Ok"),

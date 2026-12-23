@@ -545,6 +545,21 @@ mod tests {
         }
     }
 
+    /// `OpenWeatherMap` answers in English to `lang=ko`: its code for Korean is `kr`.
+    #[test]
+    fn open_weather_map_asks_for_korean_by_its_own_code() {
+        let server = MockServer::start(&[(OK, fixture!("open_weather_map_weather_response"))]);
+        mock_app(
+            &server,
+            &[Provider::OpenWeatherMap],
+            &["--lat", "37.57", "--lon", "126.98", "-g", "ko"],
+        )
+        .fetch_with_fallback()
+        .unwrap();
+        let request = server.requests().remove(0);
+        assert!(request.contains("&lang=kr&"), "{request}");
+    }
+
     /// `OpenWeatherMap` asks for five results for a region outside the US and takes the one in it.
     #[test]
     #[allow(clippy::float_cmp)]

@@ -65,12 +65,12 @@ pub fn mm_to_inch(mm: f64) -> f64 {
 /// Used by `OpenWeatherMap` and `WeatherBit` (same code scheme).
 pub fn owm_code_to_icon(code: u32) -> WeatherConditionIcon {
     match code {
-        200..=232 => WeatherConditionIcon::Thunderstorm,
+        200..=233 => WeatherConditionIcon::Thunderstorm,
         300..=321 | 500 | 520 => WeatherConditionIcon::LightShowers,
         500..=531 => WeatherConditionIcon::HeavyShowers,
-        600 | 612 | 615 | 620 => WeatherConditionIcon::LightSnow,
+        600 | 612 | 615 | 620 | 623 => WeatherConditionIcon::LightSnow,
         601..=622 => WeatherConditionIcon::HeavySnow,
-        701..=781 => WeatherConditionIcon::Fog,
+        700..=781 => WeatherConditionIcon::Fog,
         800 => WeatherConditionIcon::Clear,
         801 | 802 => WeatherConditionIcon::PartlyCloudy,
         803 | 804 => WeatherConditionIcon::Cloudy,

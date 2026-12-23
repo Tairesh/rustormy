@@ -28,6 +28,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Fixed missing and incorrect translations of weather conditions, mostly Korean.
 - Tomorrow.io finds two-part city queries such as `Paris, France` instead of failing with HTTP 400.
 - OpenWeatherMap labels a city lookup with the city it found, translated when its geocoder has the output language,
   not the nearest place in its weather data (`Columbia` for Springfield, California).

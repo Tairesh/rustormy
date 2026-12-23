@@ -197,7 +197,7 @@ struct WeatherAPIRequest<'a> {
     lat: f64,
     lon: f64,
     units: Units,
-    lang: Language,
+    lang: &'static str,
     appid: &'a str,
 }
 
@@ -207,7 +207,11 @@ impl<'a> WeatherAPIRequest<'a> {
             lat: location.latitude,
             lon: location.longitude,
             units: config.units(),
-            lang: config.language(),
+            // Korean is `kr` here, but `ko` in the geocoder's `local_names`
+            lang: match config.language() {
+                Language::Korean => "kr",
+                language => language.code(),
+            },
             appid: &config.api_keys().open_weather_map,
         }
     }
