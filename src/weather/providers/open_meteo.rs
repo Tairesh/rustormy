@@ -1,6 +1,7 @@
 use crate::config::Config;
 use crate::display::translations::ll;
 use crate::errors::RustormyError;
+use crate::location::PlaceQuery;
 use crate::models::{Language, Location, Provider, Units, Weather, WeatherConditionIcon};
 use crate::weather::{GetWeather, LookUpCity, http, tools};
 use reqwest::blocking::Client;
@@ -144,14 +145,17 @@ struct CurrentWeather {
 #[derive(Debug, Serialize)]
 struct GeocodingRequest<'a> {
     name: &'a str,
+    #[serde(rename = "countryCode", skip_serializing_if = "Option::is_none")]
+    country_code: Option<&'a str>,
     count: u8,
     language: &'a str,
 }
 
 impl<'a> GeocodingRequest<'a> {
-    pub fn new(name: &'a str, language: Language) -> Self {
+    pub fn new(name: &'a str, country_code: Option<&'a str>, language: Language) -> Self {
         Self {
             name,
+            country_code,
             count: 1,
             language: language.code(),
         }
@@ -219,23 +223,36 @@ impl<'a> WeatherAPIRequest<'a> {
     }
 }
 
+/// `name` and `countryCode`. Open-Meteo filters on the region in `name` before applying `count`,
+/// whatever the response language.
+fn geocoding_query(place: PlaceQuery<'_>) -> (String, Option<&'static str>) {
+    match place {
+        PlaceQuery::City(city) => (city.to_string(), None),
+        PlaceQuery::Us { city, state } => (format!("{city},{}", state.name), Some("US")),
+        PlaceQuery::Regional { city, region } => (format!("{city},{region}"), None),
+    }
+}
+
 impl LookUpCity for OpenMeteo {
     const GEOCODER: Provider = Provider::OpenMeteo;
 
     fn lookup_city(&self, client: &Client, config: &Config) -> Result<Location, RustormyError> {
-        let city = config.city().ok_or(RustormyError::NoLocationProvided)?;
+        let place = config
+            .place_query()
+            .ok_or(RustormyError::NoLocationProvided)?;
+        let (name, country_code) = geocoding_query(place);
 
-        let request = GeocodingRequest::new(city, config.language());
+        let request = GeocodingRequest::new(&name, country_code, config.language());
         let data = http::get_json::<ApiResponse<GeocodingResponse>>(
             client
                 .get(&config.endpoints().open_meteo_geocoding)
                 .query(&request),
-            http::Op::geocode(Provider::OpenMeteo, city),
+            http::Op::geocode(Provider::OpenMeteo, &name),
         )?
         .into_result()?;
 
         data.into_location()
-            .ok_or_else(|| RustormyError::CityNotFound(city.to_string()))
+            .ok_or_else(|| RustormyError::CityNotFound(place.free_text()))
     }
 }
 
@@ -303,6 +320,37 @@ mod tests {
             .unwrap()
             .into_result()
             .unwrap();
+    }
+
+    #[test_case("Springfield", Some("CA"), "Springfield,California", Some("US"))]
+    #[test_case("Toronto", Some("Ontario"), "Toronto,Ontario", None)]
+    #[test_case("Paris, France", None, "Paris, France", None)]
+    fn test_geocoding_query(city: &str, state: Option<&str>, name: &str, code: Option<&str>) {
+        assert_eq!(
+            geocoding_query(PlaceQuery::parse(city, state)),
+            (name.to_string(), code)
+        );
+    }
+
+    #[test]
+    fn test_geocoding_request_sends_country_code_only_when_known() {
+        let plain = serde_json::to_value(GeocodingRequest::new(
+            "Toronto, CA",
+            None,
+            Language::English,
+        ))
+        .unwrap();
+        assert_eq!(plain.get("countryCode"), None);
+        assert_eq!(plain["count"], 1);
+        let filtered = serde_json::to_value(GeocodingRequest::new(
+            "Springfield,California",
+            Some("US"),
+            Language::English,
+        ))
+        .unwrap();
+        assert_eq!(filtered["name"], "Springfield,California");
+        assert_eq!(filtered["countryCode"], "US");
+        assert_eq!(filtered["count"], 1);
     }
 
     #[test]

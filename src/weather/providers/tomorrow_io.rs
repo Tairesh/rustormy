@@ -18,7 +18,18 @@ struct WeatherRequestParams<'a> {
 impl<'a> WeatherRequestParams<'a> {
     pub fn new(config: &'a Config) -> Self {
         let apikey = &config.api_keys().tomorrow_io;
-        let location = config.location_query();
+        // Tomorrow.io reads any `a, b` as coordinates and rejects `Paris, France`, so a place
+        // name goes without commas
+        let query = config.location_query();
+        let location = if config.coordinates().is_some() {
+            query
+        } else {
+            query
+                .split(',')
+                .map(str::trim)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
         let units = config.units();
 
         Self {
@@ -208,6 +219,8 @@ impl GetWeather for TomorrowIo {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::tests::config_for;
+    use test_case::test_case;
 
     #[test]
     #[allow(clippy::float_cmp)]
@@ -267,6 +280,16 @@ mod test {
         assert_eq!(weather.location.latitude, 41.650_951_385_498_1);
         assert_eq!(weather.location.longitude, 41.636_009_216_308_6);
         assert_eq!(weather.is_day, None);
+    }
+
+    #[test_case(&["-c", "Springfield", "--state", "IL"], "Springfield Illinois United States")]
+    #[test_case(&["-c", "Paris, France"], "Paris France")]
+    #[test_case(&["-c", "Toronto", "--state", "Ontario"], "Toronto Ontario")]
+    #[test_case(&["-c", "Da Nang"], "Da Nang")]
+    #[test_case(&["-c", "Home", "--lat", "51.5", "--lon", "-0.12"], "51.5,-0.12")]
+    fn location_has_no_commas_except_in_coordinates(args: &[&str], expected: &str) {
+        let config = config_for(args);
+        assert_eq!(WeatherRequestParams::new(&config).location, expected);
     }
 
     #[test]

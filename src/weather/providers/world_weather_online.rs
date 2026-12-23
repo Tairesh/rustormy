@@ -313,8 +313,16 @@ impl GetWeather for WorldWeatherOnline {
 mod tests {
     use super::*;
     use crate::config::Config;
+    use crate::tests::config_for;
+    use test_case::test_case;
 
     const TEST_API_RESPONSE: &str = include_str!("../../../tests/data/wwo_response.json");
+
+    #[test_case(&["-c", "Springfield", "--state", "MA"], "Springfield, Massachusetts, United States")]
+    fn query_adds_the_state_and_keeps_the_city_as_typed(args: &[&str], expected: &str) {
+        let config = config_for(args);
+        assert_eq!(WwoRequestParams::new(&config).q, expected);
+    }
 
     #[test]
     #[allow(clippy::float_cmp)]

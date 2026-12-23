@@ -111,8 +111,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::mock_server::{MockServer, local_client};
-    use crate::tests::sample_weather;
-    use clap::Parser;
+    use crate::tests::{config_for, sample_weather};
     use std::collections::VecDeque;
 
     fn app(providers: &[Provider]) -> App {
@@ -277,8 +276,7 @@ mod tests {
 
     /// App whose providers and `OpenUV` all live on `server`.
     fn mock_app(server: &MockServer, providers: &[Provider], location: &[&str]) -> App {
-        let args = ["rustormy"].iter().chain(location);
-        let mut config = Config::default().with_cli(Cli::parse_from(args)).unwrap();
+        let mut config = config_for(location);
         config.set_providers(providers.to_vec());
         let keys = config.api_keys_mut();
         for key in [
@@ -519,6 +517,74 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Open-Meteo, and Yr through it, take the state in `name` and the US in `countryCode`.
+    #[test]
+    fn open_meteo_geocoding_sends_the_state() {
+        for provider in [Provider::OpenMeteo, Provider::Yr] {
+            for (args, expected) in [
+                (
+                    &["-c", "Springfield", "--state", "MO"][..],
+                    "name=Springfield%2CMissouri&countryCode=US&count=1&",
+                ),
+                (
+                    &["-c", "Toronto", "--state", "Ontario"],
+                    "name=Toronto%2COntario&count=1&",
+                ),
+            ] {
+                let (exchange, _) = city_exchange(provider);
+                let responses: Vec<_> = exchange.iter().map(|&(_, body)| (OK, body)).collect();
+                let server = MockServer::start(&responses);
+                mock_app(&server, &[provider], args)
+                    .fetch_with_fallback()
+                    .unwrap_or_else(|error| panic!("{provider:?} {args:?}: {error}"));
+                let request = server.requests().remove(0);
+                assert!(request.contains(expected), "{provider:?}: {request}");
+            }
+        }
+    }
+
+    /// `OpenWeatherMap` asks for five results for a region outside the US and takes the one in it.
+    #[test]
+    #[allow(clippy::float_cmp)]
+    fn open_weather_map_picks_the_city_in_the_region() {
+        const LONDONS: &str = r#"[
+            {"name": "London", "lat": 51.5, "lon": -0.13, "country": "GB", "state": "England"},
+            {"name": "London", "lat": 42.98, "lon": -81.25, "country": "CA", "state": "Ontario"}
+        ]"#;
+        let server = MockServer::start(&[
+            (OK, LONDONS),
+            (OK, fixture!("open_weather_map_weather_response")),
+        ]);
+        let weather = mock_app(
+            &server,
+            &[Provider::OpenWeatherMap],
+            &["-c", "London", "--state", "Ontario"],
+        )
+        .fetch_with_fallback()
+        .unwrap();
+        let request = server.requests().remove(0);
+        assert!(request.contains("q=London&limit=5&"), "{request}");
+        assert_eq!(weather.location.latitude, 42.98);
+    }
+
+    #[test]
+    fn city_not_found_names_the_state() {
+        let server = MockServer::start(&[(OK, r#"{"results": []}"#)]);
+        let error = mock_app(
+            &server,
+            &[Provider::OpenMeteo],
+            &["-c", "Springfield", "--state", "CA"],
+        )
+        .fetch_with_fallback()
+        .unwrap_err();
+        assert!(
+            matches!(&error, RustormyError::AllProvidersFailed(failures)
+                if matches!(&failures[0].1, RustormyError::CityNotFound(city)
+                    if city == "Springfield, California, United States")),
+            "{error:?}"
+        );
     }
 
     /// With a city label next to the coordinates every provider queries the coordinates.

@@ -1,5 +1,6 @@
 use crate::config::Config;
 use crate::errors::RustormyError;
+use crate::location::{PlaceQuery, is_us};
 use crate::models::{Location, Provider, Units, Weather, WeatherConditionIcon};
 use crate::weather::{GetWeather, LookUpCity, http, tools};
 use reqwest::blocking::Client;
@@ -10,16 +11,27 @@ pub struct WeatherBit {}
 #[derive(Debug, serde::Serialize)]
 struct GeocodingApiRequest<'a> {
     city: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    country: Option<&'a str>,
     key: &'a str,
 }
 
 impl<'a> GeocodingApiRequest<'a> {
-    pub fn new(config: &'a Config) -> Result<Self, RustormyError> {
-        let city = config.city().ok_or(RustormyError::NoLocationProvided)?;
-        Ok(Self {
+    pub fn new(place: PlaceQuery<'a>, key: &'a str) -> Self {
+        let (city, state, country) = match place {
+            PlaceQuery::City(city) => (city, None, None),
+            PlaceQuery::Us { city, state } => (city, Some(state.code), Some("US")),
+            PlaceQuery::Regional { city, region } if is_us(region) => (city, None, Some("US")),
+            PlaceQuery::Regional { city, region } => (city, Some(region), None),
+        };
+        Self {
             city,
-            key: &config.api_keys().weather_bit,
-        })
+            state,
+            country,
+            key,
+        }
     }
 }
 
@@ -56,12 +68,15 @@ impl LookUpCity for WeatherBit {
         client: &reqwest::blocking::Client,
         config: &Config,
     ) -> Result<Location, RustormyError> {
-        let request = GeocodingApiRequest::new(config)?;
+        let place = config
+            .place_query()
+            .ok_or(RustormyError::NoLocationProvided)?;
+        let request = GeocodingApiRequest::new(place, &config.api_keys().weather_bit);
         let data: GeocodingApiResponse = http::get_json(
             client
                 .get(&config.endpoints().weather_bit_geocoding)
                 .query(&request),
-            http::Op::geocode(Provider::WeatherBit, config.city().unwrap_or("")),
+            http::Op::geocode(Provider::WeatherBit, &place.free_text()),
         )?;
         match data {
             GeocodingApiResponse::Err { error } => Err(RustormyError::ApiReturnedError(error)),
@@ -220,6 +235,26 @@ impl GetWeather for WeatherBit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::config_for;
+    use test_case::test_case;
+
+    #[test_case(&["-c", "Springfield", "--state", "CA"], "Springfield", Some("CA"), Some("US"))]
+    #[test_case(&["-c", "Toronto", "--state", "Ontario"], "Toronto", Some("Ontario"), None)]
+    #[test_case(&["-c", "Paris", "--state", "US"], "Paris", None, Some("US"))]
+    #[test_case(&["-c", "Toronto, CA"], "Toronto, CA", None, None)]
+    fn geocoding_request_sends_state_and_country(
+        args: &[&str],
+        city: &str,
+        state: Option<&str>,
+        country: Option<&str>,
+    ) {
+        let config = config_for(args);
+        let request = GeocodingApiRequest::new(config.place_query().unwrap(), "");
+        assert_eq!(
+            (request.city, request.state, request.country),
+            (city, state, country)
+        );
+    }
 
     #[test]
     #[allow(clippy::float_cmp)]

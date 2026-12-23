@@ -242,6 +242,8 @@ impl GetWeather for WeatherApi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::config_for;
+    use test_case::test_case;
 
     #[test]
     #[allow(clippy::float_cmp)]
@@ -324,6 +326,13 @@ mod tests {
         let json = r#"{"is_day":0,"temp_c":10.0,"temp_f":50.0,"condition":{"text":"Clear","code":1000},"wind_mph":5.0,"wind_kph":8.0,"wind_degree":180,"pressure_mb":1013.0,"pressure_in":29.9,"precip_mm":0.0,"precip_in":0.0,"humidity":50,"feelslike_c":9.0,"feelslike_f":48.0,"dewpoint_c":4.0,"dewpoint_f":39.0,"uv":3.0}"#;
         let current: WeatherApiCurrent = serde_json::from_str(json).unwrap();
         assert_eq!(current.is_day, 0);
+    }
+
+    #[test_case(&["-c", "Springfield", "--state", "CA"], "Springfield, California, United States")]
+    #[test_case(&["-c", "Toronto", "--state", "Ontario"], "Toronto, Ontario")]
+    fn query_adds_the_state_and_keeps_the_city_as_typed(args: &[&str], expected: &str) {
+        let config = config_for(args);
+        assert_eq!(WeatherApiRequest::new(&config).q, expected);
     }
 
     #[test]

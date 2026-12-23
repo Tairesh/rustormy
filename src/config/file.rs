@@ -1,6 +1,7 @@
 use crate::config::legacy::LegacyConfig;
 use crate::config::{ApiKeys, Cli, Endpoints};
 use crate::errors::RustormyError;
+use crate::location::PlaceQuery;
 use crate::models::{ColorTheme, Language, OutputFormat, Provider, TextMode, Units};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
@@ -54,6 +55,10 @@ pub struct Config {
     /// City name (required if lat/lon not provided)
     #[serde(default)]
     city: Option<String>,
+
+    /// State or region of the city, such as `California` or `CA`
+    #[serde(default)]
+    state: Option<String>,
 
     /// Latitude (required if city not provided)
     #[serde(default)]
@@ -115,6 +120,7 @@ impl Default for Config {
             providers: default_providers(),
             api_keys: ApiKeys::default(),
             city: None,
+            state: None,
             lat: None,
             lon: None,
             format: FormatterConfig::default(),
@@ -261,9 +267,12 @@ impl Config {
     }
 
     fn merge_cli(&mut self, cli: Cli) -> Result<(), RustormyError> {
-        // Location is one value: any location argument replaces the saved city and coordinates.
+        // Location is one value: any location argument replaces the saved city, state and
+        // coordinates; `--state` alone narrows the saved city.
         if cli.city.is_some() || cli.lat.is_some() || cli.lon.is_some() {
-            (self.city, self.lat, self.lon) = (cli.city, cli.lat, cli.lon);
+            (self.city, self.state, self.lat, self.lon) = (cli.city, cli.state, cli.lat, cli.lon);
+        } else if cli.state.is_some() {
+            self.state = cli.state;
         }
         if let Some(provider) = cli.provider {
             self.providers = vec![provider];
@@ -326,6 +335,17 @@ impl Config {
             return Err(RustormyError::NoLocationProvided);
         }
 
+        // Providers query the coordinates when set, so a state would be silently ignored
+        let city_is_blank = self
+            .city
+            .as_deref()
+            .is_none_or(|city| city.trim().is_empty());
+        if self.state().is_some() && (city_is_blank || self.coordinates().is_some()) {
+            return Err(RustormyError::InvalidConfiguration(
+                "state needs a city and cannot be used with lat/lon",
+            ));
+        }
+
         // Check if city name is to be shown but no city is provided
         if self.city.is_none() && self.format.show_city_name {
             return Err(RustormyError::InvalidConfiguration(
@@ -386,6 +406,18 @@ impl Config {
         self.city.as_deref()
     }
 
+    pub fn state(&self) -> Option<&str> {
+        self.state
+            .as_deref()
+            .map(str::trim)
+            .filter(|state| !state.is_empty())
+    }
+
+    /// The city with its `state`, or `None` without a city.
+    pub fn place_query(&self) -> Option<PlaceQuery<'_>> {
+        Some(PlaceQuery::parse(self.city()?, self.state()))
+    }
+
     pub fn coordinates(&self) -> Option<(f64, f64)> {
         match (self.lat, self.lon) {
             (Some(lat), Some(lon)) => Some((lat, lon)),
@@ -407,8 +439,11 @@ impl Config {
 
     /// Location as a provider query: coordinates when set (`city` is then only a label), else city.
     pub fn location_query(&self) -> String {
-        self.coordinates()
-            .map_or_else(|| self.location_name(), |(lat, lon)| format!("{lat},{lon}"))
+        match (self.coordinates(), self.place_query()) {
+            (Some((lat, lon)), _) => format!("{lat},{lon}"),
+            (None, Some(place)) => place.free_text(),
+            (None, None) => self.location_name(),
+        }
     }
 
     pub fn live_mode(&self) -> bool {
@@ -540,6 +575,7 @@ impl From<LegacyConfig> for Config {
             providers,
             api_keys,
             city: value.city,
+            state: None,
             lat: value.lat,
             lon: value.lon,
             format,
@@ -557,6 +593,7 @@ impl From<LegacyConfig> for Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use test_case::test_case;
 
     #[test]
     fn endpoints_are_not_written_to_config_file() {
@@ -968,6 +1005,7 @@ live_mode_footer = false
 
         let cli = Cli {
             city: Some("CLI City".to_string()),
+            state: None,
             lat: Some(30.0),
             lon: Some(40.0),
             provider: Some(Provider::OpenWeatherMap),
@@ -1009,6 +1047,7 @@ live_mode_footer = false
     fn base_cli() -> Cli {
         Cli {
             city: Some("TestCity".to_string()),
+            state: None,
             lat: None,
             lon: None,
             provider: None,
@@ -1376,5 +1415,67 @@ live_mode_footer = false
         assert_eq!(config.location_query(), "51.5,-0.12");
         assert_eq!(config.location_name(), "Home");
         assert_eq!(saved(Some("Paris"), None).location_query(), "Paris");
+    }
+
+    #[test_case(&["-c", "Springfield", "--state", "California"]; "long flag")]
+    #[test_case(&["-c", "Springfield", "-s", "California"]; "short flag")]
+    fn cli_state_is_parsed_and_merged(args: &[&str]) {
+        let config = with_args(saved(Some("Paris"), None), args).unwrap();
+        assert_eq!(config.city(), Some("Springfield"));
+        assert_eq!(config.state(), Some("California"));
+    }
+
+    #[test]
+    fn cli_state_applies_to_saved_city() {
+        let config = with_args(saved(Some("Springfield"), None), &["--state", "IL"]).unwrap();
+        assert_eq!(config.city(), Some("Springfield"));
+        assert_eq!(config.state(), Some("IL"));
+    }
+
+    #[test]
+    fn cli_location_clears_saved_state() {
+        for args in [&["-c", "London"][..], &["--lat", "51.5", "--lon", "-0.12"]] {
+            let mut config = saved(Some("Springfield"), None);
+            config.state = Some("California".to_string());
+            let config = with_args(config, args).unwrap();
+            assert_eq!(config.state(), None, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn blank_state_is_no_state() {
+        let mut config = saved(Some("London"), None);
+        config.state = Some("  ".to_string());
+        assert_eq!(config.state(), None);
+        assert!(config.validate().is_ok());
+    }
+
+    #[test_case(saved(Some("  "), None); "blank city")]
+    #[test_case(saved(Some("Home"), Some((51.5, -0.12))); "coordinates with a label")]
+    #[test_case(saved(None, Some((51.5, -0.12))); "coordinates only")]
+    fn state_without_a_city_lookup_is_rejected(mut config: Config) {
+        config.state = Some("CA".to_string());
+        assert!(matches!(
+            config.validate(),
+            Err(RustormyError::InvalidConfiguration(message)) if message.contains("state")
+        ));
+    }
+
+    #[test]
+    fn cli_state_over_saved_coordinates_is_rejected() {
+        assert!(with_args(saved(None, Some((51.5, -0.12))), &["--state", "CA"]).is_err());
+    }
+
+    #[test]
+    fn config_file_reads_state() {
+        let toml = r#"
+providers = ["open_meteo"]
+city = "Springfield"
+state = "Missouri"
+[api_keys]
+"#;
+        let (config, migrated) = Config::parse_config(toml).unwrap();
+        assert!(!migrated);
+        assert_eq!(config.state(), Some("Missouri"));
     }
 }

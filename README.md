@@ -126,6 +126,10 @@ lat = 51.5074
 lon = -0.1278
 ```
 
+`state` (`--state` / `-s`) picks the right city when several share a name. A US state code or name means that state
+(`--state CA`, `--state California`); any other value is a region, such as `--state Ontario`. `City, ST, US`, or
+`City, ST` with `--state US`, names the US state too. `state` needs `city` and cannot be used with `lat`/`lon`.
+
 ---
 
 #### Live mode
@@ -274,6 +278,8 @@ rustormy [OPTIONS]
 Options:
   -c, --city <CITY>
           City name (required if lat/lon not provided)
+  -s, --state <STATE>
+          State or region of the city, such as California or CA
   -y, --lat <LAT>
           Latitude (required if city not provided)
   -x, --lon <LON>
