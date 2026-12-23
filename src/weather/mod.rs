@@ -57,6 +57,7 @@ pub trait LookUpCity {
     }
 }
 
+mod elevation;
 mod enrich;
 pub(crate) mod http;
 mod openuv;

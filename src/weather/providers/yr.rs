@@ -4,7 +4,7 @@ use crate::display::translations::ll;
 use crate::errors::RustormyError;
 use crate::models::{Language, Location, Provider, Units, Weather, WeatherConditionIcon};
 use crate::weather::tools::{
-    apparent_temperature, c_to_f, dew_point, hpa_to_inhg, mm_to_inch, ms_to_mph,
+    apparent_temperature, c_to_f, dew_point, ground_pressure, hpa_to_inhg, mm_to_inch, ms_to_mph,
 };
 use crate::weather::{GetWeather, LookUpCity, http};
 use reqwest::blocking::Client;
@@ -31,7 +31,14 @@ impl YrRequest {
 }
 #[derive(Debug, Deserialize)]
 pub struct YrResponse {
+    pub geometry: YrGeometry,
     pub properties: YrProperties,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct YrGeometry {
+    /// Longitude, latitude and elevation in meters
+    pub coordinates: (f64, f64, f64),
 }
 
 #[derive(Debug, Deserialize)]
@@ -120,20 +127,27 @@ impl YrResponse {
             .precipitation_amount
             .unwrap_or_else(|| next_hours.details.precipitation_amount.unwrap_or(0.0));
 
+        let (_, _, elevation) = self.geometry.coordinates;
+        let pressure_hpa = ground_pressure(
+            details.air_pressure_at_sea_level,
+            elevation,
+            details.air_temperature,
+        );
+
         let (temperature, feels_like, wind_speed, precipitation, pressure) = match units {
             Units::Metric => (
                 details.air_temperature,
                 feels_like_c,
                 details.wind_speed,
                 precipitation_mm,
-                details.air_pressure_at_sea_level.round(),
+                pressure_hpa.round(),
             ),
             Units::Imperial => (
                 c_to_f(details.air_temperature),
                 c_to_f(feels_like_c),
                 ms_to_mph(details.wind_speed),
                 mm_to_inch(precipitation_mm),
-                hpa_to_inhg(details.air_pressure_at_sea_level),
+                hpa_to_inhg(pressure_hpa),
             ),
         };
 
@@ -564,8 +578,8 @@ mod test {
             "precipitation: {}",
             weather.precipitation
         );
-        // Humidity is unit-independent; pressure is 984.9 hPa in inHg.
+        // Humidity is unit-independent; pressure is 984.9 hPa at sea level, taken to 4 m, in inHg.
         assert_eq!(weather.humidity, 94);
-        assert_eq!(weather.pressure, 29.08);
+        assert_eq!(weather.pressure, 29.07);
     }
 }

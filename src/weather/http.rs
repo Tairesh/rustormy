@@ -16,8 +16,8 @@ const SECRET_QUERY_PARAMS: &[&str] = &["appid", "key", "apikey"];
 
 /// Describes the HTTP call for logging purposes.
 ///
-/// Built once per call via the `geocode` / `weather_at` / `weather_for` / `uv_at`
-/// constructors and passed to [`get_json`]. `Display` is only invoked when an
+/// Built once per call via the `geocode` / `weather_at` / `weather_for` /
+/// `elevation_at` / `uv_at` constructors and passed to [`get_json`]. `Display` is only invoked when an
 /// info-level log actually fires, so providers don't allocate label strings at
 /// default verbosity.
 #[derive(Debug, Clone, Copy)]
@@ -32,6 +32,10 @@ pub enum Op<'a> {
     },
     WeatherAtCoords {
         provider: Provider,
+        lat: f64,
+        lon: f64,
+    },
+    Elevation {
         lat: f64,
         lon: f64,
     },
@@ -71,6 +75,13 @@ impl Op<'static> {
         }
     }
 
+    pub fn elevation_at(location: &Location) -> Self {
+        Self::Elevation {
+            lat: location.latitude,
+            lon: location.longitude,
+        }
+    }
+
     pub fn uv_at(location: &Location) -> Self {
         Self::Uv {
             lat: location.latitude,
@@ -90,6 +101,9 @@ impl fmt::Display for Op<'_> {
             }
             Self::WeatherAtCoords { provider, lat, lon } => {
                 write!(f, "provider:{provider:?} weather {lat:.2},{lon:.2}")
+            }
+            Self::Elevation { lat, lon } => {
+                write!(f, "provider:OpenMeteo elevation {lat:.2},{lon:.2}")
             }
             Self::Uv { lat, lon } => {
                 write!(f, "provider:OpenUV uv {lat:.2},{lon:.2}")

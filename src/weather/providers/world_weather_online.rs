@@ -1,7 +1,7 @@
 use crate::config::Config;
 use crate::errors::RustormyError;
 use crate::models::{Language, Location, Provider, Units, Weather, WeatherConditionIcon};
-use crate::weather::{GetWeather, http, tools};
+use crate::weather::{GetWeather, elevation, http, tools};
 use reqwest::blocking::Client;
 
 #[derive(Debug, serde::Serialize)]
@@ -50,8 +50,13 @@ struct WwoWeatherData {
 }
 
 impl WwoWeatherData {
-    fn into_weather(self, config: &Config) -> Result<Weather, RustormyError> {
-        let location = self.location()?;
+    /// Without `elevation` (meters) the pressure stays at sea level.
+    fn into_weather(
+        self,
+        location: Location,
+        elevation: Option<f64>,
+        config: &Config,
+    ) -> Result<Weather, RustormyError> {
         let condition = self.current_condition.into_iter().next().ok_or_else(|| {
             RustormyError::ApiReturnedError("No current condition data".to_string())
         })?;
@@ -62,7 +67,7 @@ impl WwoWeatherData {
             humidity: condition.humidity()?,
             dew_point: condition.dew_point(config.units())?,
             precipitation: condition.precipitation(config.units())?,
-            pressure: condition.pressure(config.units())?,
+            pressure: condition.pressure(config.units(), elevation)?,
             wind_speed: condition.wind_speed(config.units())?,
             wind_direction: condition.wind_direction()?,
             uv_index: condition.uv_index()?,
@@ -126,6 +131,7 @@ struct WwoCurrentCondition {
     #[serde(rename = "precipInches")]
     precip_inches: String,
     humidity: String,
+    /// At sea level
     pressure: String,
     #[serde(rename = "FeelsLikeC")]
     feels_like_c: String,
@@ -216,10 +222,13 @@ impl WwoCurrentCondition {
     }
 
     /// Converts from mb: the API's `pressureInches` is a whole number.
-    fn pressure(&self, units: Units) -> Result<f64, RustormyError> {
-        let hpa = self.pressure.parse::<f64>().map_err(|e| {
+    fn pressure(&self, units: Units, elevation: Option<f64>) -> Result<f64, RustormyError> {
+        let mut hpa = self.pressure.parse::<f64>().map_err(|e| {
             RustormyError::ApiReturnedError(format!("Invalid pressure value: {e:?}"))
         })?;
+        if let Some(elevation) = elevation {
+            hpa = tools::ground_pressure(hpa, elevation, self.temperature(Units::Metric)?);
+        }
 
         Ok(match units {
             Units::Metric => hpa.round(),
@@ -309,7 +318,11 @@ impl GetWeather for WorldWeatherOnline {
         )?;
 
         match response {
-            WwoResponse::Ok { data } => data.into_weather(config),
+            WwoResponse::Ok { data } => {
+                let location = data.location()?;
+                let elevation = elevation::get_elevation(client, config, &location);
+                data.into_weather(location, elevation, config)
+            }
             WwoResponse::Err { data } => Err(RustormyError::ApiReturnedError(data.get_message())),
         }
     }
@@ -339,8 +352,9 @@ mod tests {
             panic!("Expected Ok variant");
         };
 
+        let location = data.location().unwrap();
         let weather = data
-            .into_weather(&Config::default())
+            .into_weather(location, None, &Config::default())
             .expect("into_weather should succeed");
 
         assert_eq!(weather.location.name, "London, United Kingdom");

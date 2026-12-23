@@ -157,8 +157,7 @@ live_mode_footer = true
 
 Geocoding cache can be enabled with `use_geocoding_cache = true` to cache
 previously looked up cities locally to avoid repeated API calls.
-Note that this cache is only for geocoding (getting coordinates from city names), not for weather data.
-Also, World Weather Online and WeatherAPI.com providers do not require geocoding, so caching is not needed for them.
+For World Weather Online and WeatherAPI.com it stores the elevation of the city instead. Weather data is never cached.
 
 ```toml
 use_geocoding_cache = false

@@ -1,11 +1,13 @@
 use crate::errors::RustormyError;
 use crate::models::{Language, Location, Provider};
 use directories::ProjectDirs;
+use serde::{Serialize, de::DeserializeOwned};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// File cache of city lookups, one JSON file per geocoder, city and language
+/// File cache of city lookups, one JSON file per geocoder, city and language, and of elevations,
+/// one JSON file per coordinates
 pub struct GeocodingCache {
     dir: PathBuf,
 }
@@ -35,21 +37,36 @@ impl GeocodingCache {
 
     /// Cached location, or `None` on a miss; an unreadable entry counts as a miss
     pub fn get(&self, geocoder: Provider, city: &str, language: Language) -> Option<Location> {
-        let cache_path = self.path(geocoder, city, language);
-        let bytes = match std::fs::read(&cache_path) {
+        Self::read(&self.path(geocoder, city, language), city)
+    }
+
+    /// Cached elevation in meters, or `None` on a miss
+    pub fn get_elevation(&self, location: &Location) -> Option<f64> {
+        Self::read(&self.elevation_path(location), "elevation")
+    }
+
+    fn elevation_path(&self, location: &Location) -> PathBuf {
+        self.dir.join(format!(
+            "elevation_{}_{}.json",
+            location.latitude, location.longitude
+        ))
+    }
+
+    fn read<T: DeserializeOwned>(cache_path: &Path, label: &str) -> Option<T> {
+        let bytes = match std::fs::read(cache_path) {
             Ok(bytes) => bytes,
             Err(e) => {
                 if e.kind() != ErrorKind::NotFound {
                     crate::warn!("cache read {} failed: {e}", cache_path.display());
                 }
-                crate::info!("cache miss \"{city}\"");
+                crate::info!("cache miss \"{label}\"");
                 return None;
             }
         };
         match serde_json::from_slice(&bytes) {
-            Ok(location) => {
-                crate::info!("cache hit \"{city}\"");
-                Some(location)
+            Ok(value) => {
+                crate::info!("cache hit \"{label}\"");
+                Some(value)
             }
             Err(e) => {
                 crate::warn!("cache entry {} is corrupted: {e}", cache_path.display());
@@ -60,15 +77,23 @@ impl GeocodingCache {
 
     /// Stores the location; failures are logged and otherwise ignored
     pub fn put(&self, geocoder: Provider, city: &str, language: Language, location: &Location) {
-        let cache_path = self.path(geocoder, city, language);
-        if let Err(e) = self.write_atomically(&cache_path, location) {
+        self.write(&self.path(geocoder, city, language), location);
+    }
+
+    /// Stores the elevation; failures are logged and otherwise ignored
+    pub fn put_elevation(&self, location: &Location, elevation: f64) {
+        self.write(&self.elevation_path(location), &elevation);
+    }
+
+    fn write<T: Serialize>(&self, cache_path: &Path, value: &T) {
+        if let Err(e) = self.write_atomically(cache_path, value) {
             crate::warn!("cache write {} failed: {e}", cache_path.display());
         }
     }
 
     /// Writes to a unique temp file and renames it over the entry, so readers never see a
     /// partial file
-    fn write_atomically(&self, cache_path: &Path, location: &Location) -> std::io::Result<()> {
+    fn write_atomically<T: Serialize>(&self, cache_path: &Path, value: &T) -> std::io::Result<()> {
         static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
         std::fs::create_dir_all(&self.dir)?;
@@ -77,7 +102,7 @@ impl GeocodingCache {
             std::process::id(),
             TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
-        let result = serde_json::to_vec(location)
+        let result = serde_json::to_vec(value)
             .map_err(std::io::Error::other)
             .and_then(|bytes| std::fs::write(&tmp_path, bytes))
             .and_then(|()| std::fs::rename(&tmp_path, cache_path));
@@ -96,10 +121,10 @@ impl GeocodingCache {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
-    fn temp_cache(name: &str) -> GeocodingCache {
+    pub fn temp_cache(name: &str) -> GeocodingCache {
         let dir = std::env::temp_dir().join(name);
         let _ = std::fs::remove_dir_all(&dir);
         GeocodingCache { dir }

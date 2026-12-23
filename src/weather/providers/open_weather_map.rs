@@ -130,7 +130,7 @@ impl WeatherResponseData {
     }
 
     fn pressure(&self, units: Units) -> f64 {
-        let hpa = f64::from(self.main.pressure);
+        let hpa = f64::from(self.main.grnd_level.unwrap_or(self.main.pressure));
         match units {
             Units::Metric => hpa,
             Units::Imperial => tools::hpa_to_inhg(hpa),
@@ -177,7 +177,9 @@ struct MainInfo {
     temp: f64,
     feels_like: f64,
     humidity: u8,
+    /// At sea level
     pressure: u32,
+    grnd_level: Option<u32>,
 }
 
 #[derive(Debug, serde::Deserialize)]

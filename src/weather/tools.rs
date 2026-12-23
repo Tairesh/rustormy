@@ -56,6 +56,13 @@ pub fn hpa_to_inhg(hpa: f64) -> f64 {
     (hpa / 33.863_9 * 100.0).round() / 100.0
 }
 
+/// Pressure at `elevation` meters from the sea level pressure and the air temperature there (°C),
+/// by the barometric formula with the standard lapse rate of 6.5 °C/km
+pub fn ground_pressure(sea_level_hpa: f64, elevation: f64, temperature: f64) -> f64 {
+    let drop = 0.0065 * elevation;
+    sea_level_hpa * (1.0 - drop / (temperature + 273.15 + drop)).powf(5.257)
+}
+
 /// Convert mm to inches, rounded to 2 decimal places
 pub fn mm_to_inch(mm: f64) -> f64 {
     (mm / 25.4 * 100.0).round() / 100.0
@@ -100,6 +107,14 @@ pub fn shorten_location_name(name: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Open-Meteo reported both pressures for Tbilisi (445 m) at 0.8 °C; the Dead Sea is below 0.
+    #[test]
+    fn ground_pressure_follows_the_elevation() {
+        assert!((ground_pressure(1033.7, 445.0, 0.8) - 978.2).abs() < 0.5);
+        assert!((ground_pressure(1013.0, 0.0, 15.0) - 1013.0).abs() < 1e-9);
+        assert!(ground_pressure(1013.0, -427.0, 25.0) > 1060.0);
+    }
 
     #[test]
     fn shorten_passthrough_for_single_segment() {

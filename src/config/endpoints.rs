@@ -3,6 +3,7 @@
 pub struct Endpoints {
     pub open_meteo_geocoding: String,
     pub open_meteo_weather: String,
+    pub open_meteo_elevation: String,
     pub open_weather_map_geocoding: String,
     pub open_weather_map_weather: String,
     pub world_weather_online: String,
@@ -19,6 +20,7 @@ impl Default for Endpoints {
         Self {
             open_meteo_geocoding: "https://geocoding-api.open-meteo.com/v1/search".to_string(),
             open_meteo_weather: "https://api.open-meteo.com/v1/forecast".to_string(),
+            open_meteo_elevation: "https://api.open-meteo.com/v1/elevation".to_string(),
             open_weather_map_geocoding: "https://api.openweathermap.org/geo/1.0/direct".to_string(),
             open_weather_map_weather: "https://api.openweathermap.org/data/2.5/weather".to_string(),
             world_weather_online: "https://api.worldweatheronline.com/premium/v1/weather.ashx"
@@ -40,6 +42,7 @@ impl Endpoints {
         Self {
             open_meteo_geocoding: format!("{base}/open_meteo_geocoding"),
             open_meteo_weather: format!("{base}/open_meteo_weather"),
+            open_meteo_elevation: format!("{base}/open_meteo_elevation"),
             open_weather_map_geocoding: format!("{base}/open_weather_map_geocoding"),
             open_weather_map_weather: format!("{base}/open_weather_map_weather"),
             world_weather_online: format!("{base}/world_weather_online"),

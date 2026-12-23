@@ -1,7 +1,7 @@
 use crate::config::Config;
 use crate::errors::RustormyError;
 use crate::models::{Language, Location, Provider, Units, Weather, WeatherConditionIcon};
-use crate::weather::{GetWeather, http, tools};
+use crate::weather::{GetWeather, elevation, http, tools};
 use reqwest::blocking::Client;
 
 /// Module for interacting with the <https://www.weatherapi.com/> service.
@@ -55,30 +55,6 @@ struct WeatherApiData {
     current: WeatherApiCurrent,
 }
 
-impl WeatherApiData {
-    fn into_weather(self, config: &Config) -> Weather {
-        let location = self.location.into();
-        let current = self.current;
-        let is_day = Some(current.is_day == 1);
-
-        Weather {
-            temperature: current.temperature(config.units()),
-            feels_like: current.feels_like(config.units()),
-            humidity: current.humidity,
-            precipitation: current.precipitation(config.units()),
-            pressure: current.pressure(config.units()),
-            wind_speed: current.wind_speed(config.units()),
-            wind_direction: current.wind_degree,
-            uv_index: Some(current.uv_index()),
-            is_day,
-            dew_point: current.dew_point(config.units()),
-            description: current.description().to_string(),
-            icon: current.icon(),
-            location,
-        }
-    }
-}
-
 #[derive(Debug, serde::Deserialize)]
 struct WeatherApiLocation {
     name: String,
@@ -122,8 +98,9 @@ struct WeatherApiCurrent {
     wind_kph: f64,
     wind_degree: u16,
     // wind_dir: String,
+    /// At sea level
     pressure_mb: f64,
-    pressure_in: f64,
+    // pressure_in: f64,
     precip_mm: f64,
     precip_in: f64,
     humidity: u8,
@@ -138,6 +115,27 @@ struct WeatherApiCurrent {
 }
 
 impl WeatherApiCurrent {
+    /// Without `elevation` (meters) the pressure stays at sea level.
+    fn into_weather(self, location: Location, elevation: Option<f64>, config: &Config) -> Weather {
+        let is_day = Some(self.is_day == 1);
+
+        Weather {
+            temperature: self.temperature(config.units()),
+            feels_like: self.feels_like(config.units()),
+            humidity: self.humidity,
+            precipitation: self.precipitation(config.units()),
+            pressure: self.pressure(config.units(), elevation),
+            wind_speed: self.wind_speed(config.units()),
+            wind_direction: self.wind_degree,
+            uv_index: Some(self.uv_index()),
+            is_day,
+            dew_point: self.dew_point(config.units()),
+            description: self.description().to_string(),
+            icon: self.icon(),
+            location,
+        }
+    }
+
     fn temperature(&self, units: Units) -> f64 {
         match units {
             Units::Metric => self.temp_c,
@@ -159,10 +157,13 @@ impl WeatherApiCurrent {
         }
     }
 
-    fn pressure(&self, units: Units) -> f64 {
+    fn pressure(&self, units: Units, elevation: Option<f64>) -> f64 {
+        let hpa = elevation.map_or(self.pressure_mb, |elevation| {
+            tools::ground_pressure(self.pressure_mb, elevation, self.temp_c)
+        });
         match units {
-            Units::Metric => self.pressure_mb.round(),
-            Units::Imperial => self.pressure_in,
+            Units::Metric => hpa.round(),
+            Units::Imperial => tools::hpa_to_inhg(hpa),
         }
     }
 
@@ -233,7 +234,11 @@ impl GetWeather for WeatherApi {
             http::Op::weather_for(Provider::WeatherApi, config),
         )?;
         match data {
-            WeatherApiResponse::Ok(data) => Ok(data.into_weather(config)),
+            WeatherApiResponse::Ok(data) => {
+                let location = data.location.into();
+                let elevation = elevation::get_elevation(client, config, &location);
+                Ok(data.current.into_weather(location, elevation, config))
+            }
             WeatherApiResponse::Err { error } => Err(RustormyError::ApiReturnedError(format!(
                 "{} {}",
                 error.code, error.message
@@ -306,7 +311,10 @@ mod tests {
         "#;
         let data: WeatherApiResponse = serde_json::from_str(DATA).unwrap();
         let weather = match data {
-            WeatherApiResponse::Ok(data) => data.into_weather(&Config::default()),
+            WeatherApiResponse::Ok(data) => {
+                data.current
+                    .into_weather(data.location.into(), None, &Config::default())
+            }
             WeatherApiResponse::Err { .. } => panic!("Expected Ok variant"),
         };
         assert_eq!(weather.location.name, "Batumi, Ajaria, Georgia");

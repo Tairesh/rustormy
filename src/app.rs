@@ -297,6 +297,16 @@ mod tests {
         }
     }
 
+    /// Asked after the weather for providers that know only the sea level pressure.
+    const ELEVATION: (&str, &str) = ("open_meteo_elevation", r#"{"elevation":[433.0]}"#);
+
+    /// Endpoint path and fixture of the weather request itself.
+    fn weather_exchange(provider: Provider) -> (&'static str, &'static str) {
+        let (mut exchange, _) = city_exchange(provider);
+        exchange.retain(|&entry| entry != ELEVATION);
+        exchange.pop().unwrap()
+    }
+
     /// Endpoint paths and fixtures of a lookup by city, and the resulting temperature.
     fn city_exchange(provider: Provider) -> (Vec<(&'static str, &'static str)>, f64) {
         let open_meteo_geocoding = (
@@ -328,11 +338,14 @@ mod tests {
                 22.99,
             ),
             Provider::WorldWeatherOnline => (
-                vec![("world_weather_online", fixture!("wwo_response"))],
+                vec![
+                    ("world_weather_online", fixture!("wwo_response")),
+                    ELEVATION,
+                ],
                 14.0,
             ),
             Provider::WeatherApi => (
-                vec![("weather_api", fixture!("weather_api_response"))],
+                vec![("weather_api", fixture!("weather_api_response")), ELEVATION],
                 15.2,
             ),
             Provider::WeatherBit => (
@@ -370,7 +383,7 @@ mod tests {
     /// Returns the error of the lone provider.
     fn assert_falls_back(provider: Provider, response: (&str, &str)) -> RustormyError {
         const COORDINATES: &[&str] = &["--lat=16.07", "--lon=108.22"];
-        let path = city_exchange(provider).0.pop().unwrap().0;
+        let path = weather_exchange(provider).0;
         let fallback = if provider == Provider::OpenMeteo {
             Provider::Yr
         } else {
@@ -499,6 +512,44 @@ mod tests {
                 (inhg - hpa / 33.863_9).abs() < 0.025,
                 "{provider:?}: {hpa} hPa vs {inhg} inHg"
             );
+        }
+    }
+
+    /// The sea level pressure in these fixtures: OWM 1018, WWO 1011, `WeatherApi` 1019, Tomorrow.io
+    /// 1017.83, Yr 984.9 (at 4 m).
+    #[test_case(Provider::OpenMeteo, 1004.0)]
+    #[test_case(Provider::OpenWeatherMap, 1013.0)]
+    #[test_case(Provider::WorldWeatherOnline, 960.0)]
+    #[test_case(Provider::WeatherApi, 968.0)]
+    #[test_case(Provider::WeatherBit, 1015.0)]
+    #[test_case(Provider::TomorrowIo, 1015.0)]
+    #[test_case(Provider::Yr, 984.0)]
+    #[allow(clippy::float_cmp)]
+    fn pressure_is_at_ground_level(provider: Provider, expected: f64) {
+        let (exchange, _) = city_exchange(provider);
+        let responses: Vec<_> = exchange.iter().map(|&(_, body)| (OK, body)).collect();
+        let server = MockServer::start(&responses);
+        let weather = mock_app(&server, &[provider], &["-c", "Da Nang"])
+            .fetch_with_fallback()
+            .unwrap();
+        assert_eq!(weather.pressure, expected);
+    }
+
+    #[test_case(Provider::WorldWeatherOnline, 1011.0)]
+    #[test_case(Provider::WeatherApi, 1019.0)]
+    #[allow(clippy::float_cmp)]
+    fn unknown_elevation_leaves_the_sea_level_pressure(provider: Provider, expected: f64) {
+        for elevation in [
+            ("503 Service Unavailable", "{}"),
+            (OK, r#"{"elevation":[]}"#),
+        ] {
+            let (path, body) = weather_exchange(provider);
+            let server = MockServer::start(&[(OK, body), elevation]);
+            let weather = mock_app(&server, &[provider], &["-c", "Da Nang"])
+                .fetch_with_fallback()
+                .unwrap();
+            assert_eq!(weather.pressure, expected);
+            assert_paths(&server, &[path, ELEVATION.0]);
         }
     }
 
@@ -637,7 +688,7 @@ mod tests {
     #[test]
     fn every_provider_queries_coordinates_when_city_is_a_label() {
         for provider in PROVIDERS {
-            let (path, body) = city_exchange(provider).0.pop().unwrap();
+            let (path, body) = weather_exchange(provider);
             let server = MockServer::start(&[(OK, body)]);
             mock_app(
                 &server,
