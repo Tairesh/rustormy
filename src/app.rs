@@ -111,8 +111,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::mock_server::{MockServer, local_client};
-    use crate::tests::sample_weather;
-    use clap::Parser;
+    use crate::tests::{config_for, sample_weather};
     use std::collections::VecDeque;
 
     fn app(providers: &[Provider]) -> App {
@@ -277,8 +276,7 @@ mod tests {
 
     /// App whose providers and `OpenUV` all live on `server`.
     fn mock_app(server: &MockServer, providers: &[Provider], location: &[&str]) -> App {
-        let args = ["rustormy"].iter().chain(location);
-        let mut config = Config::default().with_cli(Cli::parse_from(args)).unwrap();
+        let mut config = config_for(location);
         config.set_providers(providers.to_vec());
         let keys = config.api_keys_mut();
         for key in [
@@ -521,97 +519,47 @@ mod tests {
         }
     }
 
-    /// `--state` rewrites provider queries; `City, CA` without `--state` stays a country lookup.
+    /// Open-Meteo, and Yr through it, take the state in `name` and the US in `countryCode`.
     #[test]
-    fn state_flag_rewrites_queries_without_breaking_country_codes() {
-        let toronto_ca = ["-c", "Toronto, CA"];
-
-        // Query-string providers expand the US state and keep Toronto, CA unchanged.
-        for provider in [
-            Provider::WeatherApi,
-            Provider::WorldWeatherOnline,
-            Provider::TomorrowIo,
-        ] {
-            let (path, body) = city_exchange(provider).0.pop().unwrap();
-            let server = MockServer::start(&[(OK, body)]);
-            mock_app(
-                &server,
-                &[provider],
-                &["-c", "Springfield", "--state", "CA"],
-            )
-            .fetch_with_fallback()
-            .unwrap_or_else(|error| panic!("{provider:?}: {error}"));
-            let request = server.requests()[0].clone();
-            assert!(request.contains(path), "{provider:?}: {request}");
-            assert!(
-                request.contains("California"),
-                "{provider:?} should expand CA: {request}"
-            );
-
-            let server = MockServer::start(&[(OK, body)]);
-            mock_app(&server, &[provider], &toronto_ca)
-                .fetch_with_fallback()
-                .unwrap_or_else(|error| panic!("{provider:?}: {error}"));
-            let request = server.requests()[0].clone();
-            assert!(
-                request.contains("Toronto") && !request.contains("California"),
-                "{provider:?} must keep Toronto, CA: {request}"
-            );
+    fn open_meteo_geocoding_sends_the_state() {
+        for provider in [Provider::OpenMeteo, Provider::Yr] {
+            for (args, expected) in [
+                (
+                    &["-c", "Springfield", "--state", "MO"][..],
+                    "name=Springfield%2CMissouri&countryCode=US&count=1&",
+                ),
+                (
+                    &["-c", "Toronto", "--state", "Ontario"],
+                    "name=Toronto%2COntario&count=1&",
+                ),
+            ] {
+                let (exchange, _) = city_exchange(provider);
+                let responses: Vec<_> = exchange.iter().map(|&(_, body)| (OK, body)).collect();
+                let server = MockServer::start(&responses);
+                mock_app(&server, &[provider], args)
+                    .fetch_with_fallback()
+                    .unwrap_or_else(|error| panic!("{provider:?} {args:?}: {error}"));
+                let request = server.requests().remove(0);
+                assert!(request.contains(expected), "{provider:?}: {request}");
+            }
         }
+    }
 
-        let (exchange, _) = city_exchange(Provider::OpenWeatherMap);
-        let server = MockServer::start(&[(OK, exchange[0].1), (OK, exchange[1].1)]);
-        mock_app(
-            &server,
-            &[Provider::OpenWeatherMap],
-            &["-c", "Springfield", "--state", "CA"],
-        )
-        .fetch_with_fallback()
-        .unwrap();
-        let request = server.requests()[0].clone();
-        assert!(
-            request.contains("Springfield%2CCA%2CUS") || request.contains("Springfield,CA,US"),
-            "{request}"
-        );
-
-        let (exchange, _) = city_exchange(Provider::WeatherBit);
-        let server = MockServer::start(&[(OK, exchange[0].1), (OK, exchange[1].1)]);
-        mock_app(
-            &server,
-            &[Provider::WeatherBit],
-            &["-c", "Springfield", "--state", "CA"],
-        )
-        .fetch_with_fallback()
-        .unwrap();
-        let request = server.requests()[0].clone();
-        assert!(request.contains("city=Springfield"), "{request}");
-        assert!(request.contains("state=CA"), "{request}");
-        assert!(request.contains("country=US"), "{request}");
-
-        let springfield_results = r#"{
-            "results": [
-                {"name":"Springfield","latitude":39.78,"longitude":-89.65,"admin1":"Illinois","country":"United States","country_code":"US"},
-                {"name":"Springfield","latitude":37.21,"longitude":-93.29,"admin1":"Missouri","country":"United States","country_code":"US"}
-            ]
-        }"#;
-        let server = MockServer::start(&[
-            (OK, springfield_results),
-            (OK, fixture!("open_meteo_weather_response")),
-        ]);
-        mock_app(
+    #[test]
+    fn city_not_found_names_the_state() {
+        let server = MockServer::start(&[(OK, r#"{"results": []}"#)]);
+        let error = mock_app(
             &server,
             &[Provider::OpenMeteo],
-            &["-c", "Springfield", "--state", "MO"],
+            &["-c", "Springfield", "--state", "CA"],
         )
         .fetch_with_fallback()
-        .unwrap();
-        let requests = server.requests();
-        assert!(requests[0].contains("name=Springfield"), "{}", requests[0]);
-        assert!(requests[0].contains("count=10"), "{}", requests[0]);
+        .unwrap_err();
         assert!(
-            requests[1].contains("37.21") || requests[1].contains("latitude=37.21"),
-            "{}",
-            requests[1]
+            matches!(&error, RustormyError::AllProvidersFailed(failures)
+                if matches!(&failures[0].1, RustormyError::CityNotFound(city)
+                    if city == "Springfield, California, United States")),
+            "{error:?}"
         );
     }
 

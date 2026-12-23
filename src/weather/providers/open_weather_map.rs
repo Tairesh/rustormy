@@ -1,6 +1,7 @@
 use crate::config::Config;
 use crate::display::translations::ll;
 use crate::errors::RustormyError;
+use crate::location::PlaceQuery;
 use crate::models::{Language, Location, Provider, Units, Weather, WeatherConditionIcon};
 use crate::weather::{GetWeather, LookUpCity, http, tools};
 use capitalize::Capitalize;
@@ -18,10 +19,10 @@ struct GeocodingApiRequest<'a> {
 }
 
 impl<'a> GeocodingApiRequest<'a> {
-    pub fn new(query: &'a str, config: &'a Config) -> Self {
+    pub fn new(query: &'a str, limit: u8, config: &'a Config) -> Self {
         Self {
             q: query,
-            limit: 1,
+            limit,
             appid: &config.api_keys().open_weather_map,
             lang: config.language().code(),
         }
@@ -36,12 +37,22 @@ enum GeocodingApiResponse {
 }
 
 impl GeocodingApiResponse {
-    pub fn into_location(self) -> Option<Location> {
-        if let GeocodingApiResponse::Ok(mut locations) = self {
-            return locations.pop().map(Location::from);
-        }
-
-        None
+    /// The first location, in `region` when given.
+    pub fn into_location(self, region: Option<&str>) -> Option<Location> {
+        let GeocodingApiResponse::Ok(locations) = self else {
+            return None;
+        };
+        locations
+            .into_iter()
+            .find(|location| {
+                region.is_none_or(|region| {
+                    location
+                        .state
+                        .as_deref()
+                        .is_some_and(|state| state.eq_ignore_ascii_case(region))
+                })
+            })
+            .map(Location::from)
     }
 }
 
@@ -50,6 +61,8 @@ struct GeocodingLocation {
     lat: f64,
     lon: f64,
     name: String,
+    #[serde(default)]
+    state: Option<String>,
 }
 
 impl From<GeocodingLocation> for Location {
@@ -125,11 +138,13 @@ impl WeatherResponseData {
     }
 
     pub fn into_weather(mut self, config: &Config, location: &Location) -> Weather {
-        let location = Location::new(
-            self.name.take().unwrap_or_else(|| location.name.clone()),
-            location.latitude,
-            location.longitude,
-        );
+        // A city lookup keeps the geocoded name; for coordinates, the weather response names the
+        // nearest place it knows
+        let name = match self.name.take() {
+            Some(name) if config.coordinates().is_some() => name,
+            _ => location.name.clone(),
+        };
+        let location = Location::new(name, location.latitude, location.longitude);
         Weather {
             temperature: self.main.temp,
             feels_like: self.main.feels_like,
@@ -198,15 +213,28 @@ impl<'a> WeatherAPIRequest<'a> {
     }
 }
 
+/// `q` value and the region to pick among the results. `OpenWeatherMap` takes a state in `q` only
+/// for the US, so for another region it gets the bare city and each result's `state` is matched.
+fn geocoding_query(place: PlaceQuery<'_>) -> (String, Option<&str>) {
+    match place {
+        PlaceQuery::City(city) => (city.to_string(), None),
+        PlaceQuery::Us { city, state } => (format!("{city},{},US", state.code), None),
+        PlaceQuery::Regional { city, region } => (city.to_string(), Some(region)),
+    }
+}
+
 impl LookUpCity for OpenWeatherMap {
     const GEOCODER: Provider = Provider::OpenWeatherMap;
 
     fn lookup_city(&self, client: &Client, config: &Config) -> Result<Location, RustormyError> {
-        config.city().ok_or(RustormyError::NoLocationProvided)?;
-        let place = config.place_query();
-        let query = place.owm_query();
+        let place = config
+            .place_query()
+            .ok_or(RustormyError::NoLocationProvided)?;
+        let (query, region) = geocoding_query(place);
 
-        let request = GeocodingApiRequest::new(&query, config);
+        // The API returns at most five results
+        let limit = if region.is_some() { 5 } else { 1 };
+        let request = GeocodingApiRequest::new(&query, limit, config);
         let data: GeocodingApiResponse = http::get_json(
             client
                 .get(&config.endpoints().open_weather_map_geocoding)
@@ -217,11 +245,8 @@ impl LookUpCity for OpenWeatherMap {
         if let GeocodingApiResponse::Err { message } = data {
             return Err(RustormyError::ApiReturnedError(message));
         }
-        let location = data
-            .into_location()
-            .ok_or_else(|| RustormyError::CityNotFound(place.label()))?;
-
-        Ok(location)
+        data.into_location(region)
+            .ok_or_else(|| RustormyError::CityNotFound(place.free_text()))
     }
 }
 
@@ -246,29 +271,49 @@ impl GetWeather for OpenWeatherMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::config_for;
+    use test_case::test_case;
 
-    fn config_for(args: &[&str]) -> Config {
-        use crate::config::Cli;
-        use clap::Parser;
-        let mut config = Config::default()
-            .with_cli(Cli::parse_from(["rustormy"].iter().chain(args)))
-            .unwrap();
-        config.api_keys_mut().open_weather_map = "test_key".to_string();
-        config
+    #[test_case(&["-c", "Springfield", "--state", "CA"], "Springfield,CA,US", None)]
+    #[test_case(&["-c", "Springfield", "--state", "California"], "Springfield,CA,US", None)]
+    #[test_case(&["-c", "London", "--state", "Ontario"], "London", Some("Ontario"))]
+    #[test_case(&["-c", "Toronto, CA"], "Toronto, CA", None)]
+    fn geocoding_query_puts_only_a_us_state_in_q(args: &[&str], q: &str, region: Option<&str>) {
+        let config = config_for(args);
+        assert_eq!(
+            geocoding_query(config.place_query().unwrap()),
+            (q.to_string(), region)
+        );
     }
 
     #[test]
-    fn geocoding_query_uses_us_state_code() {
-        let config = config_for(&["-c", "Springfield", "--state", "CA"]);
-        let query = config.place_query().owm_query();
-        let request = GeocodingApiRequest::new(&query, &config);
-        assert_eq!(request.q, "Springfield,CA,US");
+    #[allow(clippy::float_cmp)]
+    fn geocoding_picks_the_result_in_the_region() {
+        const LONDONS: &str = r#"[
+            {"name": "London", "lat": 51.5, "lon": -0.13, "country": "GB", "state": "England"},
+            {"name": "London", "lat": 42.98, "lon": -81.25, "country": "CA", "state": "Ontario"}
+        ]"#;
+        let parse = || serde_json::from_str::<GeocodingApiResponse>(LONDONS).unwrap();
+        assert_eq!(parse().into_location(None).unwrap().latitude, 51.5);
+        assert_eq!(
+            parse().into_location(Some("ontario")).unwrap().latitude,
+            42.98
+        );
+        assert!(parse().into_location(Some("Texas")).is_none());
+    }
 
-        let named = config_for(&["-c", "Springfield, California"]);
-        assert_eq!(named.place_query().owm_query(), "Springfield,CA,US");
-
-        let toronto = config_for(&["-c", "Toronto, CA"]);
-        assert_eq!(toronto.place_query().owm_query(), "Toronto, CA");
+    #[test]
+    fn weather_name_labels_only_a_coordinates_lookup() {
+        let json = r#"{"name":"Columbia","weather":[{"id":800,"description":"clear","icon":"01d"}],"main":{"temp":20.0,"feels_like":19.0,"humidity":50,"pressure":1013},"wind":{"speed":3.0,"deg":90}}"#;
+        let geocoded = Location::new("Springfield".to_string(), 38.02, -120.41);
+        for (args, expected) in [
+            (&["-c", "Springfield", "--state", "CA"][..], "Springfield"),
+            (&["--lat", "38.02", "--lon", "-120.41"], "Columbia"),
+        ] {
+            let data: WeatherResponseData = serde_json::from_str(json).unwrap();
+            let weather = data.into_weather(&config_for(args), &geocoded);
+            assert_eq!(weather.location.name, expected, "{args:?}");
+        }
     }
 
     #[test]

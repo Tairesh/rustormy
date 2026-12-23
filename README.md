@@ -118,20 +118,17 @@ You can skip this section and pass the location on the command line: `--city`, o
 whole saved location. Showing the city name needs a city, so with `show_city_name = true` pass a label along with the
 coordinates: `rustormy -c Home --lat 51.5 --lon -0.12`.
 
-Cities that share a name can be narrowed with `state` (`--state` / `-s` on the command line). A full US state name
-(`Springfield, California`), a unique two-letter state code (`Austin, TX`), or `City, ST, US` is enough. `--state CA`
-means California. A bare `City, CA` is left unchanged, because `CA` is also the country code for Canada; the same
-applies to other codes that are both US states and countries (`DE`, `IN`, `ID`, and so on). Use `--state`, the full
-state name, or add `, US` when you mean the state. `Toronto, CA` and `Berlin, DE` keep working as country queries.
-
 Example:
 
 ```toml
-city = "Springfield"
-state = "California"
+city = "London"
 lat = 51.5074
 lon = -0.1278
 ```
+
+`state` (`--state` / `-s`) picks the right city when several share a name. A US state code or name means that state
+(`--state CA`, `--state California`); any other value is a region, such as `--state Ontario`. `City, ST, US`, or
+`City, ST` with `--state US`, names the US state too. `state` needs `city` and cannot be used with `lat`/`lon`.
 
 ---
 

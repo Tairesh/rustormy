@@ -1,5 +1,6 @@
 use crate::config::Config;
 use crate::errors::RustormyError;
+use crate::location::PlaceQuery;
 use crate::models::{Location, Provider, Units, Weather, WeatherConditionIcon};
 use crate::weather::{GetWeather, LookUpCity, http, tools};
 use reqwest::blocking::Client;
@@ -9,24 +10,27 @@ pub struct WeatherBit {}
 
 #[derive(Debug, serde::Serialize)]
 struct GeocodingApiRequest<'a> {
-    city: String,
+    city: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    state: Option<String>,
+    state: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    country: Option<String>,
+    country: Option<&'a str>,
     key: &'a str,
 }
 
 impl<'a> GeocodingApiRequest<'a> {
-    pub fn new(config: &'a Config) -> Result<Self, RustormyError> {
-        config.city().ok_or(RustormyError::NoLocationProvided)?;
-        let place = config.place_query();
-        Ok(Self {
-            city: place.weatherbit_city().to_string(),
-            state: place.weatherbit_state().map(str::to_string),
-            country: place.weatherbit_country().map(str::to_string),
-            key: &config.api_keys().weather_bit,
-        })
+    pub fn new(place: PlaceQuery<'a>, key: &'a str) -> Self {
+        let (city, state, country) = match place {
+            PlaceQuery::City(city) => (city, None, None),
+            PlaceQuery::Us { city, state } => (city, Some(state.code), Some("US")),
+            PlaceQuery::Regional { city, region } => (city, Some(region), None),
+        };
+        Self {
+            city,
+            state,
+            country,
+            key,
+        }
     }
 }
 
@@ -63,12 +67,15 @@ impl LookUpCity for WeatherBit {
         client: &reqwest::blocking::Client,
         config: &Config,
     ) -> Result<Location, RustormyError> {
-        let request = GeocodingApiRequest::new(config)?;
+        let place = config
+            .place_query()
+            .ok_or(RustormyError::NoLocationProvided)?;
+        let request = GeocodingApiRequest::new(place, &config.api_keys().weather_bit);
         let data: GeocodingApiResponse = http::get_json(
             client
                 .get(&config.endpoints().weather_bit_geocoding)
                 .query(&request),
-            http::Op::geocode(Provider::WeatherBit, &request.city),
+            http::Op::geocode(Provider::WeatherBit, &place.free_text()),
         )?;
         match data {
             GeocodingApiResponse::Err { error } => Err(RustormyError::ApiReturnedError(error)),
@@ -227,30 +234,24 @@ impl GetWeather for WeatherBit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::config_for;
+    use test_case::test_case;
 
-    fn config_for(args: &[&str]) -> Config {
-        use crate::config::Cli;
-        use clap::Parser;
-        let mut config = Config::default()
-            .with_cli(Cli::parse_from(["rustormy"].iter().chain(args)))
-            .unwrap();
-        config.api_keys_mut().weather_bit = "test_key".to_string();
-        config
-    }
-
-    #[test]
-    fn geocoding_request_sends_state_and_country() {
-        let config = config_for(&["-c", "Springfield", "--state", "CA"]);
-        let request = GeocodingApiRequest::new(&config).unwrap();
-        assert_eq!(request.city, "Springfield");
-        assert_eq!(request.state.as_deref(), Some("CA"));
-        assert_eq!(request.country.as_deref(), Some("US"));
-
-        let toronto = config_for(&["-c", "Toronto, CA"]);
-        let request = GeocodingApiRequest::new(&toronto).unwrap();
-        assert_eq!(request.city, "Toronto, CA");
-        assert_eq!(request.state, None);
-        assert_eq!(request.country, None);
+    #[test_case(&["-c", "Springfield", "--state", "CA"], "Springfield", Some("CA"), Some("US"))]
+    #[test_case(&["-c", "Toronto", "--state", "Ontario"], "Toronto", Some("Ontario"), None)]
+    #[test_case(&["-c", "Toronto, CA"], "Toronto, CA", None, None)]
+    fn geocoding_request_sends_state_and_country(
+        args: &[&str],
+        city: &str,
+        state: Option<&str>,
+        country: Option<&str>,
+    ) {
+        let config = config_for(args);
+        let request = GeocodingApiRequest::new(config.place_query().unwrap(), "");
+        assert_eq!(
+            (request.city, request.state, request.country),
+            (city, state, country)
+        );
     }
 
     #[test]

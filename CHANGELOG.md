@@ -8,10 +8,9 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- `--state` / `-s` and the config option `state` select which state or region a city is in, for example
-  `rustormy -c Springfield --state CA`. Full US state names, unique state codes such as `TX`, and `City, ST, US` are
-  accepted as well. Two-letter codes that are also country codes stay country lookups in `City, XX` queries, so
-  `Toronto, CA` and `Berlin, DE` are unchanged.
+- `--state` / `-s` and the config option `state` say which state or region a city is in, as in
+  `rustormy -c Springfield --state CA`. A US state code or name means that state; any other value, such as `Ontario`,
+  is a region. `-c "Springfield, CA, US"` and `-c "Springfield, CA" --state US` name the US state too.
 
 ### Changed
 
@@ -29,6 +28,9 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Tomorrow.io finds two-part city queries such as `Paris, France` instead of failing with HTTP 400.
+- OpenWeatherMap labels a city lookup with the city it found, not the nearest place in its weather data
+  (`Columbia` for Springfield, California).
 - A config file without `providers` uses `open_meteo`, as the README says. rustormy used to stop with
   `At least one provider must be specified`.
 - A misspelled top-level option in the config file could make rustormy rewrite the file without it. rustormy now

@@ -11,6 +11,13 @@ use reqwest::blocking::Client;
 
 struct TestProvider;
 
+/// Config built from command-line arguments, without a config file.
+pub(crate) fn config_for(args: &[&str]) -> Config {
+    Config::default()
+        .with_cli(Cli::parse_from(["rustormy"].iter().chain(args)))
+        .unwrap()
+}
+
 pub(crate) fn sample_weather() -> Weather {
     TestProvider::mock_weather(
         &Config::default(),

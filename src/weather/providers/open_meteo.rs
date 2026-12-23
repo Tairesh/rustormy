@@ -1,6 +1,7 @@
 use crate::config::Config;
 use crate::display::translations::ll;
 use crate::errors::RustormyError;
+use crate::location::PlaceQuery;
 use crate::models::{Language, Location, Provider, Units, Weather, WeatherConditionIcon};
 use crate::weather::{GetWeather, LookUpCity, http, tools};
 use reqwest::blocking::Client;
@@ -144,15 +145,18 @@ struct CurrentWeather {
 #[derive(Debug, Serialize)]
 struct GeocodingRequest<'a> {
     name: &'a str,
+    #[serde(rename = "countryCode", skip_serializing_if = "Option::is_none")]
+    country_code: Option<&'a str>,
     count: u8,
     language: &'a str,
 }
 
 impl<'a> GeocodingRequest<'a> {
-    pub fn new(name: &'a str, language: Language, count: u8) -> Self {
+    pub fn new(name: &'a str, country_code: Option<&'a str>, language: Language) -> Self {
         Self {
             name,
-            count,
+            country_code,
+            count: 1,
             language: language.code(),
         }
     }
@@ -164,22 +168,10 @@ struct GeocodingResponse {
 }
 
 impl GeocodingResponse {
-    pub fn into_location(self, place: &crate::location::PlaceQuery) -> Option<Location> {
-        let results = self.results?;
-        if place.disambiguated() {
-            results
-                .into_iter()
-                .find(|location| {
-                    place.matches_hit(
-                        location.admin1.as_deref(),
-                        location.country.as_deref(),
-                        location.country_code.as_deref(),
-                    )
-                })
-                .map(Location::from)
-        } else {
-            results.into_iter().next().map(Location::from)
-        }
+    pub fn into_location(self) -> Option<Location> {
+        self.results
+            .and_then(|mut results| results.pop())
+            .map(Location::from)
     }
 }
 
@@ -188,12 +180,6 @@ struct GeocodingLocation {
     name: String,
     latitude: f64,
     longitude: f64,
-    #[serde(default)]
-    admin1: Option<String>,
-    #[serde(default)]
-    country: Option<String>,
-    #[serde(default)]
-    country_code: Option<String>,
     // elevation: f64,
     // timezone: String,
 }
@@ -237,25 +223,36 @@ impl<'a> WeatherAPIRequest<'a> {
     }
 }
 
+/// `name` and `countryCode`. Open-Meteo filters on the region in `name` before applying `count`,
+/// whatever the response language.
+fn geocoding_query(place: PlaceQuery<'_>) -> (String, Option<&'static str>) {
+    match place {
+        PlaceQuery::City(city) => (city.to_string(), None),
+        PlaceQuery::Us { city, state } => (format!("{city},{}", state.name), Some("US")),
+        PlaceQuery::Regional { city, region } => (format!("{city},{region}"), None),
+    }
+}
+
 impl LookUpCity for OpenMeteo {
     const GEOCODER: Provider = Provider::OpenMeteo;
 
     fn lookup_city(&self, client: &Client, config: &Config) -> Result<Location, RustormyError> {
-        config.city().ok_or(RustormyError::NoLocationProvided)?;
-        let place = config.place_query();
-        let name = place.city();
+        let place = config
+            .place_query()
+            .ok_or(RustormyError::NoLocationProvided)?;
+        let (name, country_code) = geocoding_query(place);
 
-        let request = GeocodingRequest::new(name, config.language(), place.geocode_count());
+        let request = GeocodingRequest::new(&name, country_code, config.language());
         let data = http::get_json::<ApiResponse<GeocodingResponse>>(
             client
                 .get(&config.endpoints().open_meteo_geocoding)
                 .query(&request),
-            http::Op::geocode(Provider::OpenMeteo, name),
+            http::Op::geocode(Provider::OpenMeteo, &name),
         )?
         .into_result()?;
 
-        data.into_location(&place)
-            .ok_or_else(|| RustormyError::CityNotFound(place.label()))
+        data.into_location()
+            .ok_or_else(|| RustormyError::CityNotFound(place.free_text()))
     }
 }
 
@@ -325,38 +322,42 @@ mod tests {
             .unwrap();
     }
 
-    #[test]
-    #[allow(clippy::float_cmp)]
-    fn test_geocoding_request_count_depends_on_state() {
-        let plain = GeocodingRequest::new("Springfield", Language::English, 1);
-        assert_eq!(plain.count, 1);
-        let filtered = GeocodingRequest::new("Springfield", Language::English, 10);
-        assert_eq!(filtered.name, "Springfield");
-        assert_eq!(filtered.count, 10);
+    #[test_case("Springfield", Some("CA"), "Springfield,California", Some("US"))]
+    #[test_case("Toronto", Some("Ontario"), "Toronto,Ontario", None)]
+    #[test_case("Paris, France", None, "Paris, France", None)]
+    fn test_geocoding_query(city: &str, state: Option<&str>, name: &str, code: Option<&str>) {
         assert_eq!(
-            crate::location::PlaceQuery::parse("Springfield", Some("CA")).geocode_count(),
-            10
-        );
-        assert_eq!(
-            crate::location::PlaceQuery::parse("Toronto, CA", None).geocode_count(),
-            1
-        );
-        assert_eq!(
-            crate::location::PlaceQuery::parse("Toronto, CA", None).city(),
-            "Toronto, CA"
-        );
-        assert_eq!(
-            crate::location::PlaceQuery::parse("Springfield", Some("CA")).city(),
-            "Springfield"
+            geocoding_query(PlaceQuery::parse(city, state)),
+            (name.to_string(), code)
         );
     }
 
     #[test]
+    fn test_geocoding_request_sends_country_code_only_when_known() {
+        let plain = serde_json::to_value(GeocodingRequest::new(
+            "Toronto, CA",
+            None,
+            Language::English,
+        ))
+        .unwrap();
+        assert_eq!(plain.get("countryCode"), None);
+        assert_eq!(plain["count"], 1);
+        let filtered = serde_json::to_value(GeocodingRequest::new(
+            "Springfield,California",
+            Some("US"),
+            Language::English,
+        ))
+        .unwrap();
+        assert_eq!(filtered["name"], "Springfield,California");
+        assert_eq!(filtered["countryCode"], "US");
+        assert_eq!(filtered["count"], 1);
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)]
     fn test_geocoding_into_location() {
         let data: GeocodingResponse = serde_json::from_str(GEOCODING_RESPONSE).unwrap();
-        let location = data
-            .into_location(&crate::location::PlaceQuery::parse("Da Nang", None))
-            .unwrap();
+        let location = data.into_location().unwrap();
         assert_eq!(location.name, "Da Nang");
         assert_eq!(location.latitude, 16.06778);
         assert_eq!(location.longitude, 108.22083);
@@ -365,39 +366,7 @@ mod tests {
     #[test]
     fn test_geocoding_empty_results() {
         let data: GeocodingResponse = serde_json::from_str(r#"{"results": []}"#).unwrap();
-        assert!(
-            data.into_location(&crate::location::PlaceQuery::parse("Nowhere", None))
-                .is_none()
-        );
-    }
-
-    #[test]
-    #[allow(clippy::float_cmp)]
-    fn test_geocoding_filters_by_state() {
-        const RESULTS: &str = r#"{
-            "results": [
-                {"name":"Springfield","latitude":39.8,"longitude":-89.6,"admin1":"Illinois","country":"United States","country_code":"US"},
-                {"name":"Springfield","latitude":37.2,"longitude":-93.3,"admin1":"Missouri","country":"United States","country_code":"US"},
-                {"name":"Springfield","latitude":44.0,"longitude":-123.0,"admin1":"Oregon","country":"United States","country_code":"US"}
-            ]
-        }"#;
-        let data: GeocodingResponse = serde_json::from_str(RESULTS).unwrap();
-        let place = crate::location::PlaceQuery::parse("Springfield", Some("MO"));
-        let location = data.into_location(&place).unwrap();
-        assert_eq!(location.latitude, 37.2);
-        assert_eq!(location.longitude, -93.3);
-    }
-
-    #[test]
-    fn test_geocoding_state_miss_is_none() {
-        const RESULTS: &str = r#"{
-            "results": [
-                {"name":"Springfield","latitude":39.8,"longitude":-89.6,"admin1":"Illinois","country":"United States","country_code":"US"}
-            ]
-        }"#;
-        let data: GeocodingResponse = serde_json::from_str(RESULTS).unwrap();
-        let place = crate::location::PlaceQuery::parse("Springfield", Some("California"));
-        assert!(data.into_location(&place).is_none());
+        assert!(data.into_location().is_none());
     }
 
     #[test]
