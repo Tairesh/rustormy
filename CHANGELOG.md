@@ -10,6 +10,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 - With `--units imperial`, OpenWeatherMap precipitation is converted to inches. rustormy used to show the value in
   millimeters with an `inch` label.
+- At zero humidity the dew point is a number. It used to be `NaN` with Open-Meteo, OpenWeatherMap, World Weather Online
+  and Yr.
+- An empty or whitespace-only city without coordinates is reported as a missing location, without a request to the
+  provider.
+- A live mode interval longer than a year (31536000 seconds) is rejected with an error. A huge one used to crash
+  rustormy.
 
 ## [0.6.0] - 2026-12-23
 

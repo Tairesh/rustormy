@@ -161,13 +161,7 @@ fn test_no_location_provided() {
 
 #[test]
 fn test_empty_city() {
-    let client = Client::new();
-    let config = Config::default()
-        .with_cli(Cli::parse_from(["rustormy", "-c", ""]))
-        .unwrap();
-    let provider = TestProvider::new();
-
-    let result = provider.get_weather(&client, &config);
+    let result = Config::default().with_cli(Cli::parse_from(["rustormy", "-c", ""]));
     assert!(matches!(result, Err(RustormyError::NoLocationProvided)));
 }
 

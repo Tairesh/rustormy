@@ -15,6 +15,9 @@ const CONFIG_FILE_HEADER: &str = "# Rustormy Configuration File
 # Check the documentation for configuration options: https://github.com/Tairesh/rustormy/tree/main?tab=readme-ov-file#configuration
 ";
 
+/// One year, in seconds
+const MAX_LIVE_MODE_INTERVAL: u64 = 31_536_000;
+
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -330,11 +333,6 @@ impl Config {
             ));
         }
 
-        // Check if either city or coordinates are provided
-        if self.city.is_none() && (self.lat.is_none() || self.lon.is_none()) {
-            return Err(RustormyError::NoLocationProvided);
-        }
-
         // Providers query the coordinates when set, so a state would be silently ignored
         let city_is_blank = self
             .city
@@ -343,6 +341,18 @@ impl Config {
         if self.state().is_some() && (city_is_blank || self.coordinates().is_some()) {
             return Err(RustormyError::InvalidConfiguration(
                 "state needs a city and cannot be used with lat/lon",
+            ));
+        }
+
+        // Check if either city or coordinates are provided
+        if city_is_blank && self.coordinates().is_none() {
+            return Err(RustormyError::NoLocationProvided);
+        }
+
+        // A huge interval would overflow `Instant` in live mode
+        if self.live_mode_interval > MAX_LIVE_MODE_INTERVAL {
+            return Err(RustormyError::InvalidConfiguration(
+                "live_mode_interval (--interval) must be at most 31536000 seconds (one year)",
             ));
         }
 
@@ -623,6 +633,40 @@ mod tests {
             matches!(result, Err(RustormyError::NoLocationProvided)),
             "Expected NoLocationProvided error got {result:?}",
         );
+    }
+
+    #[test_case(""; "empty")]
+    #[test_case(" \t "; "whitespace")]
+    fn blank_city_is_no_location(city: &str) {
+        let mut config = Config {
+            city: Some(city.to_string()),
+            ..Default::default()
+        };
+        let result = config.validate();
+        assert!(
+            matches!(result, Err(RustormyError::NoLocationProvided)),
+            "Expected NoLocationProvided error got {result:?}",
+        );
+
+        config.lat = Some(51.5074);
+        config.lon = Some(-0.1278);
+        config.validate().unwrap();
+    }
+
+    #[test]
+    fn live_mode_interval_is_limited_to_a_year() {
+        let mut config = Config {
+            city: Some("TestCity".to_string()),
+            live_mode_interval: 31_536_000,
+            ..Default::default()
+        };
+        config.validate().unwrap();
+
+        for interval in [31_536_001, u64::MAX] {
+            config.live_mode_interval = interval;
+            let error = config.validate().unwrap_err().to_string();
+            assert!(error.contains("31536000"), "{error}");
+        }
     }
 
     #[test]

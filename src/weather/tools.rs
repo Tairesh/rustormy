@@ -10,14 +10,15 @@ pub fn f_to_c(f: f64) -> f64 {
     (f - 32.0) * 5.0 / 9.0
 }
 
-/// Calculate dew point using the Magnus formula
+/// Calculate dew point using the Magnus formula.
+/// Humidity is limited to 1–100 %: the formula has no value at zero.
 pub fn dew_point(mut t: f64, h: f64, units: Units) -> f64 {
     const B: f64 = 17.625;
     const C: f64 = 243.04;
     if units == Units::Imperial {
         t = f_to_c(t);
     }
-    let gamma = (B * t) / (C + t) + (h / 100.0).ln();
+    let gamma = (B * t) / (C + t) + (h.clamp(1.0, 100.0) / 100.0).ln();
     let mut result = (C * gamma) / (B - gamma);
     if units == Units::Imperial {
         result = c_to_f(result);
@@ -114,6 +115,18 @@ mod tests {
         assert!((ground_pressure(1033.7, 445.0, 0.8) - 978.2).abs() < 0.5);
         assert!((ground_pressure(1013.0, 0.0, 15.0) - 1013.0).abs() < 1e-9);
         assert!(ground_pressure(1013.0, -427.0, 25.0) > 1060.0);
+    }
+
+    #[test]
+    fn dew_point_is_finite_for_out_of_range_humidity() {
+        for (units, temperature) in [(Units::Metric, 20.0), (Units::Imperial, 68.0)] {
+            let at = |humidity| dew_point(temperature, humidity, units);
+            for humidity in [0.0, -1.0] {
+                assert!(at(humidity).is_finite(), "{humidity}%: {}", at(humidity));
+                assert_eq!(at(humidity), at(1.0));
+            }
+            assert_eq!(at(255.0), temperature);
+        }
     }
 
     #[test]
