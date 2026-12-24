@@ -93,10 +93,14 @@ struct WeatherResponseData {
 }
 
 impl WeatherResponseData {
-    pub fn precipitation(&self) -> f64 {
+    /// The API reports precipitation in mm whatever the requested units.
+    pub fn precipitation(&self, units: Units) -> f64 {
         let rain = self.rain.as_ref().map_or(0.0, |r| r.one_hour);
         let snow = self.snow.as_ref().map_or(0.0, |s| s.one_hour);
-        rain + snow
+        match units {
+            Units::Metric => rain + snow,
+            Units::Imperial => tools::mm_to_inch(rain + snow),
+        }
     }
 
     pub fn description(&self) -> Option<String> {
@@ -150,7 +154,7 @@ impl WeatherResponseData {
             feels_like: self.main.feels_like,
             humidity: self.main.humidity,
             dew_point: self.dew_point(config.units()),
-            precipitation: self.precipitation(),
+            precipitation: self.precipitation(config.units()),
             pressure: self.pressure(config.units()),
             wind_speed: self.wind.speed,
             wind_direction: self.wind.deg,
@@ -279,6 +283,7 @@ impl GetWeather for OpenWeatherMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::display::formatter::WeatherFormatter;
     use crate::tests::config_for;
     use test_case::test_case;
 
@@ -353,5 +358,30 @@ mod tests {
         let json = r#"{"weather":[{"id":800,"description":"clear","icon":"01n"}],"main":{"temp":20.0,"feels_like":19.0,"humidity":50,"pressure":1013},"wind":{"speed":3.0,"deg":90}}"#;
         let data: WeatherResponseData = serde_json::from_str(json).unwrap();
         assert_eq!(data.is_day(), Some(false));
+    }
+
+    #[test_case(r#","rain":{"1h":25.4}"#, 25.4, 1.0; "rain")]
+    #[test_case(r#","snow":{"1h":25.4}"#, 25.4, 1.0; "snow")]
+    #[test_case(r#","rain":{"1h":12.7},"snow":{"1h":12.7}"#, 25.4, 1.0; "rain and snow")]
+    #[test_case("", 0.0, 0.0; "absent")]
+    #[allow(clippy::float_cmp)]
+    fn precipitation_is_converted_from_mm(fields: &str, mm: f64, inches: f64) {
+        let json = format!(
+            r#"{{"weather":[{{"id":500,"description":"rain","icon":"10d"}}],"main":{{"temp":20.0,"feels_like":19.0,"humidity":50,"pressure":1013}},"wind":{{"speed":3.0,"deg":90}}{fields}}}"#
+        );
+        let location = Location::new("Test City".to_string(), 0.0, 0.0);
+        for (units, value, label) in [("metric", mm, "mm"), ("imperial", inches, "inch")] {
+            let render = |format| {
+                let config = config_for(&["-c", "Test City", "-u", units, "-o", format]);
+                let data: WeatherResponseData = serde_json::from_str(&json).unwrap();
+                WeatherFormatter::new(&config)
+                    .render_to_string(&data.into_weather(&config, &location))
+            };
+
+            let text = render("text");
+            assert!(text.contains(&format!(" {value} {label}")), "{text}");
+            let output: serde_json::Value = serde_json::from_str(&render("json")).unwrap();
+            assert_eq!(output["precipitation"], value, "{units}");
+        }
     }
 }

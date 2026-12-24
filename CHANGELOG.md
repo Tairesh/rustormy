@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 See [Keep a Changelog](https://keepachangelog.com/) for details.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- With `--units imperial`, OpenWeatherMap precipitation is converted to inches. rustormy used to show the value in
+  millimeters with an `inch` label.
+
 ## [0.6.0] - 2026-12-23
 
 ### Added
