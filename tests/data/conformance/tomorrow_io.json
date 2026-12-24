@@ -1,0 +1,24 @@
+{
+  "data": {
+    "values": {
+      "temperature": 20.0,
+      "temperatureApparent": 12.8,
+      "dewPoint": 9.3,
+      "humidity": 50,
+      "rainIntensity": 10.0,
+      "sleetIntensity": 1.0,
+      "snowIntensity": 1.0,
+      "freezingRainIntensity": 0.7,
+      "pressureSurfaceLevel": 950.2,
+      "windSpeed": 10.0,
+      "windDirection": 180,
+      "uvIndex": 5,
+      "weatherCode": 4200
+    }
+  },
+  "location": {
+    "lat": 16.07,
+    "lon": 108.22,
+    "name": "Da Nang, Vietnam"
+  }
+}

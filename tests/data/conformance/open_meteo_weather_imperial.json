@@ -1,0 +1,14 @@
+{
+  "current": {
+    "interval": 900,
+    "temperature_2m": 68.0,
+    "apparent_temperature": 55.0,
+    "relative_humidity_2m": 50,
+    "precipitation": 0.125,
+    "surface_pressure": 950.2,
+    "wind_speed_10m": 22.4,
+    "wind_direction_10m": 180,
+    "weather_code": 61,
+    "is_day": 1
+  }
+}

@@ -118,6 +118,14 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::float_cmp)]
+    fn conversions_round_their_result() {
+        assert_eq!(hpa_to_inhg(950.2), 28.06);
+        assert_eq!(mm_to_inch(1.2), 0.05);
+        assert_eq!(ms_to_mph(7.3), 16.3);
+    }
+
+    #[test]
     fn dew_point_is_finite_for_out_of_range_humidity() {
         for (units, temperature) in [(Units::Metric, 20.0), (Units::Imperial, 68.0)] {
             let at = |humidity| dew_point(temperature, humidity, units);

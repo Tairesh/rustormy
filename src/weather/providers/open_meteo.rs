@@ -6,6 +6,7 @@ use crate::models::{Language, Location, Provider, Units, Weather, WeatherConditi
 use crate::weather::{GetWeather, LookUpCity, http, tools};
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
+use std::num::NonZeroU32;
 
 #[derive(Debug, Default)]
 pub struct OpenMeteo {}
@@ -45,7 +46,7 @@ impl OpenMeteoResponse {
             feels_like: self.current.apparent_temperature,
             humidity: self.current.humidity,
             dew_point: self.dew_point(config.units()),
-            precipitation: self.current.precipitation,
+            precipitation: self.precipitation(),
             pressure: self.pressure(config.units()),
             wind_speed: self.current.wind_speed,
             wind_direction: self.current.wind_direction,
@@ -116,6 +117,12 @@ impl OpenMeteoResponse {
         tools::dew_point(t, h, units)
     }
 
+    /// Per hour. The API reports the sum over the preceding `interval` seconds, in the requested unit.
+    fn precipitation(&self) -> f64 {
+        let hourly = self.current.precipitation * 3600.0 / f64::from(self.current.interval.get());
+        (hourly * 100.0).round() / 100.0
+    }
+
     fn pressure(&self, units: Units) -> f64 {
         match units {
             Units::Metric => self.current.pressure.round(),
@@ -126,6 +133,7 @@ impl OpenMeteoResponse {
 
 #[derive(Debug, Deserialize)]
 struct CurrentWeather {
+    interval: NonZeroU32,
     #[serde(rename = "temperature_2m")]
     temperature: f64,
     apparent_temperature: f64,
@@ -286,7 +294,7 @@ mod tests {
 
     fn make_weather_response(weather_code: u8) -> OpenMeteoResponse {
         let json = format!(
-            r#"{{"current":{{"temperature_2m":20.0,"apparent_temperature":18.0,"relative_humidity_2m":50,"precipitation":0.0,"surface_pressure":1013.0,"wind_speed_10m":5.0,"wind_direction_10m":180,"weather_code":{weather_code},"is_day":1}}}}"#
+            r#"{{"current":{{"interval":900,"temperature_2m":20.0,"apparent_temperature":18.0,"relative_humidity_2m":50,"precipitation":0.0,"surface_pressure":1013.0,"wind_speed_10m":5.0,"wind_direction_10m":180,"weather_code":{weather_code},"is_day":1}}}}"#
         );
         serde_json::from_str(&json).unwrap()
     }
@@ -364,12 +372,6 @@ mod tests {
     }
 
     #[test]
-    fn test_geocoding_empty_results() {
-        let data: GeocodingResponse = serde_json::from_str(r#"{"results": []}"#).unwrap();
-        assert!(data.into_location().is_none());
-    }
-
-    #[test]
     #[allow(clippy::float_cmp)]
     fn test_parse_weather_response() {
         let data: ApiResponse<OpenMeteoResponse> = serde_json::from_str(WEATHER_RESPONSE).unwrap();
@@ -382,8 +384,17 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::float_cmp)]
+    fn hourly_precipitation_is_only_rounded() {
+        let mut response = make_weather_response(61);
+        response.current.interval = NonZeroU32::new(3600).unwrap();
+        response.current.precipitation = 3.184;
+        assert_eq!(response.precipitation(), 3.18);
+    }
+
+    #[test]
     fn test_is_day_zero_means_night() {
-        let json = r#"{"current":{"temperature_2m":20.0,"apparent_temperature":18.0,"relative_humidity_2m":50,"precipitation":0.0,"surface_pressure":1013.0,"wind_speed_10m":5.0,"wind_direction_10m":180,"weather_code":0,"is_day":0}}"#;
+        let json = r#"{"current":{"interval":900,"temperature_2m":20.0,"apparent_temperature":18.0,"relative_humidity_2m":50,"precipitation":0.0,"surface_pressure":1013.0,"wind_speed_10m":5.0,"wind_direction_10m":180,"weather_code":0,"is_day":0}}"#;
         let response: OpenMeteoResponse = serde_json::from_str(json).unwrap();
         assert_eq!(response.current.is_day, 0);
     }

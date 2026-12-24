@@ -10,6 +10,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 - With `--units imperial`, OpenWeatherMap precipitation is converted to inches. rustormy used to show the value in
   millimeters with an `inch` label.
+- Open-Meteo precipitation is shown per hour. rustormy used to show the 15-minute amount.
 - Zero humidity no longer makes the dew point `NaN` with Open-Meteo, OpenWeatherMap, World Weather Online and Yr.
 - With an empty or whitespace-only city and no coordinates, rustormy stops with `No location provided`. It used to send
   the blank name to the provider.

@@ -1,0 +1,26 @@
+{
+  "weather": [
+    {
+      "id": 500,
+      "description": "light rain",
+      "icon": "10d"
+    }
+  ],
+  "main": {
+    "temp": 20.0,
+    "feels_like": 12.8,
+    "pressure": 999,
+    "humidity": 50,
+    "grnd_level": 950
+  },
+  "wind": {
+    "speed": 10.0,
+    "deg": 180
+  },
+  "rain": {
+    "1h": 10.0
+  },
+  "snow": {
+    "1h": 2.7
+  }
+}

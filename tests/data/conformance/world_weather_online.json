@@ -1,0 +1,42 @@
+{
+  "data": {
+    "nearest_area": [
+      {
+        "areaName": [
+          {
+            "value": "Da Nang"
+          }
+        ],
+        "country": [
+          {
+            "value": "Vietnam"
+          }
+        ],
+        "latitude": "16.070",
+        "longitude": "108.220"
+      }
+    ],
+    "current_condition": [
+      {
+        "temp_C": "20",
+        "temp_F": "68",
+        "weatherCode": "296",
+        "weatherDesc": [
+          {
+            "value": "Light rain"
+          }
+        ],
+        "windspeedMiles": "22",
+        "windspeedKmph": "36",
+        "winddirDegree": "180",
+        "precipMM": "12.7",
+        "precipInches": "0.5",
+        "humidity": "50",
+        "pressure": "999",
+        "FeelsLikeC": "13",
+        "FeelsLikeF": "55",
+        "uvIndex": "5"
+      }
+    ]
+  }
+}

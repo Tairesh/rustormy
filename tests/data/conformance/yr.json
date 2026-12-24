@@ -1,0 +1,34 @@
+{
+  "geometry": {
+    "coordinates": [
+      108.22,
+      16.07,
+      433
+    ]
+  },
+  "properties": {
+    "timeseries": [
+      {
+        "data": {
+          "instant": {
+            "details": {
+              "air_pressure_at_sea_level": 998.9,
+              "air_temperature": 20.0,
+              "relative_humidity": 50.0,
+              "wind_from_direction": 180.0,
+              "wind_speed": 10.0
+            }
+          },
+          "next_1_hours": {
+            "summary": {
+              "symbol_code": "lightrain"
+            },
+            "details": {
+              "precipitation_amount": 12.7
+            }
+          }
+        }
+      }
+    ]
+  }
+}

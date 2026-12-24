@@ -1,0 +1,30 @@
+{
+  "location": {
+    "name": "Da Nang",
+    "region": "",
+    "country": "Vietnam",
+    "lat": 16.07,
+    "lon": 108.22
+  },
+  "current": {
+    "temp_c": 20.0,
+    "temp_f": 68.0,
+    "is_day": 1,
+    "condition": {
+      "text": "Light rain",
+      "code": 1183
+    },
+    "wind_mph": 22.4,
+    "wind_kph": 36.0,
+    "wind_degree": 180,
+    "pressure_mb": 998.9,
+    "precip_mm": 12.7,
+    "precip_in": 0.5,
+    "humidity": 50,
+    "feelslike_c": 12.8,
+    "feelslike_f": 55.0,
+    "dewpoint_c": 9.3,
+    "dewpoint_f": 48.7,
+    "uv": 5.0
+  }
+}

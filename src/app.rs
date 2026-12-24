@@ -108,6 +108,9 @@ impl App {
 }
 
 #[cfg(test)]
+mod conformance;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::mock_server::{MockServer, local_client};
@@ -258,8 +261,9 @@ mod tests {
         ));
     }
 
-    const OK: &str = "200 OK";
-    const PROVIDERS: [Provider; 7] = [
+    pub(super) const OK: &str = "200 OK";
+    pub(super) const COORDINATES: &[&str] = &["--lat=16.07", "--lon=108.22"];
+    pub(super) const PROVIDERS: [Provider; 7] = [
         Provider::OpenMeteo,
         Provider::OpenWeatherMap,
         Provider::WorldWeatherOnline,
@@ -276,7 +280,7 @@ mod tests {
     }
 
     /// App whose providers and `OpenUV` all live on `server`.
-    fn mock_app(server: &MockServer, providers: &[Provider], location: &[&str]) -> App {
+    pub(super) fn mock_app(server: &MockServer, providers: &[Provider], location: &[&str]) -> App {
         let mut config = config_for(location);
         config.set_providers(providers.to_vec());
         let keys = config.api_keys_mut();
@@ -298,7 +302,7 @@ mod tests {
     }
 
     /// Asked after the weather for providers that know only the sea level pressure.
-    const ELEVATION: (&str, &str) = ("open_meteo_elevation", r#"{"elevation":[433.0]}"#);
+    pub(super) const ELEVATION: (&str, &str) = ("open_meteo_elevation", r#"{"elevation":[433.0]}"#);
 
     /// Endpoint path and fixture of the weather request itself.
     fn weather_exchange(provider: Provider) -> (&'static str, &'static str) {
@@ -382,7 +386,6 @@ mod tests {
     /// Lets `provider` answer with `response`, alone and with a healthy fallback.
     /// Returns the error of the lone provider.
     fn assert_falls_back(provider: Provider, response: (&str, &str)) -> RustormyError {
-        const COORDINATES: &[&str] = &["--lat=16.07", "--lon=108.22"];
         let path = weather_exchange(provider).0;
         let fallback = if provider == Provider::OpenMeteo {
             Provider::Yr
@@ -476,63 +479,6 @@ mod tests {
             );
             assert_paths(&server, &paths);
         }
-    }
-
-    /// Metric pressure is whole hPa, imperial is inHg. Only Tomorrow.io changes its pressure field
-    /// with the requested units. The other providers answer with the same pressure field in both
-    /// unit systems (`WeatherApi` and WWO carry both units in one response, Yr is metric-only), so
-    /// their metric fixture serves both.
-    #[test]
-    fn every_provider_reports_pressure_in_hpa_or_inhg() {
-        for provider in PROVIDERS {
-            let (exchange, _) = city_exchange(provider);
-            let pressures = ["metric", "imperial"].map(|units| {
-                let responses: Vec<_> = exchange
-                    .iter()
-                    .map(|&(path, body)| match (path, units) {
-                        ("tomorrow_io", "imperial") => {
-                            (OK, fixture!("tomorrow_io_imperial_response"))
-                        }
-                        _ => (OK, body),
-                    })
-                    .collect();
-                let server = MockServer::start(&responses);
-                mock_app(&server, &[provider], &["-c", "Da Nang", "-u", units])
-                    .fetch_with_fallback()
-                    .unwrap_or_else(|error| panic!("{provider:?} {units}: {error}"))
-                    .pressure
-            });
-            let [hpa, inhg] = pressures;
-            assert!(
-                (950.0..=1050.0).contains(&hpa) && hpa.fract() == 0.0,
-                "{provider:?}: {hpa} hPa"
-            );
-            // Rounding to whole hPa and to 0.01 inHg drifts by at most 0.5 / 33.86 + 0.005 inHg.
-            assert!(
-                (inhg - hpa / 33.863_9).abs() < 0.025,
-                "{provider:?}: {hpa} hPa vs {inhg} inHg"
-            );
-        }
-    }
-
-    /// The sea level pressure in these fixtures: OWM 1018, WWO 1011, `WeatherApi` 1019, Tomorrow.io
-    /// 1017.83, Yr 984.9 (at 4 m).
-    #[test_case(Provider::OpenMeteo, 1004.0)]
-    #[test_case(Provider::OpenWeatherMap, 1013.0)]
-    #[test_case(Provider::WorldWeatherOnline, 960.0)]
-    #[test_case(Provider::WeatherApi, 968.0)]
-    #[test_case(Provider::WeatherBit, 1015.0)]
-    #[test_case(Provider::TomorrowIo, 1015.0)]
-    #[test_case(Provider::Yr, 984.0)]
-    #[allow(clippy::float_cmp)]
-    fn pressure_is_at_ground_level(provider: Provider, expected: f64) {
-        let (exchange, _) = city_exchange(provider);
-        let responses: Vec<_> = exchange.iter().map(|&(_, body)| (OK, body)).collect();
-        let server = MockServer::start(&responses);
-        let weather = mock_app(&server, &[provider], &["-c", "Da Nang"])
-            .fetch_with_fallback()
-            .unwrap();
-        assert_eq!(weather.pressure, expected);
     }
 
     #[test_case(Provider::WorldWeatherOnline, 1011.0)]

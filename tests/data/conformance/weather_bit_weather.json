@@ -1,0 +1,24 @@
+{
+  "count": 1,
+  "data": [
+    {
+      "app_temp": 12.8,
+      "city_name": "Da Nang",
+      "dewpt": 9.3,
+      "lat": 16.07,
+      "lon": 108.22,
+      "pod": "d",
+      "precip": 12.7,
+      "pres": 950.2,
+      "rh": 50,
+      "temp": 20.0,
+      "uv": 5.0,
+      "weather": {
+        "description": "Light rain",
+        "code": 500
+      },
+      "wind_dir": 180,
+      "wind_spd": 10.0
+    }
+  ]
+}
