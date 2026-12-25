@@ -70,6 +70,10 @@ pub struct Cli {
     #[arg(short = 'l', long = "live", action = ArgAction::SetTrue, alias="live-mode")]
     pub live_mode: bool,
 
+    /// Turn off live mode set in the config file
+    #[arg(long, conflicts_with = "live_mode", action = ArgAction::SetTrue)]
+    pub no_live: bool,
+
     /// Live mode update interval in seconds (default: 300)
     #[arg(
         short = 'i',

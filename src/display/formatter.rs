@@ -3,8 +3,18 @@ use crate::display::color::colored_text;
 use crate::display::theme::condition_color;
 use crate::display::translations::ll;
 use crate::errors::RustormyError;
-use crate::models::{AnsiColor, Language, OutputFormat, TextMode, Units, Weather};
+use crate::models::{AnsiColor, Language, OutputFormat, Provider, TextMode, Units, Weather};
+use serde::Serialize;
 use std::fmt::Display;
+
+/// The document printed with JSON output
+#[derive(Serialize)]
+struct JsonReport<'a> {
+    #[serde(flatten)]
+    weather: &'a Weather,
+    provider: Provider,
+    units: Units,
+}
 
 pub struct WeatherFormatter {
     config: FormatterConfig,
@@ -87,22 +97,19 @@ impl WeatherFormatter {
         }
     }
 
-    pub fn display(&self, weather: &Weather) {
-        print!("{}", self.render_to_string(weather));
-    }
-
-    pub fn render_to_string(&self, weather: &Weather) -> String {
-        match self.config.output_format {
-            OutputFormat::Json => self.render_json(weather),
+    pub fn display(&self, provider: Provider, weather: &Weather) {
+        let output = match self.config.output_format {
+            OutputFormat::Json => self.render_json(provider, weather),
             OutputFormat::Text => self.render_text(weather),
-        }
+        };
+        print!("{output}");
     }
 
     pub fn display_error(&self, error: &RustormyError) -> ! {
         display_error(self.config.output_format, error)
     }
 
-    fn render_text(&self, weather: &Weather) -> String {
+    pub fn render_text(&self, weather: &Weather) -> String {
         if self.config.text_mode == TextMode::OneLine {
             return format!("{}\n", self.format_one_line(weather));
         }
@@ -248,8 +255,13 @@ impl WeatherFormatter {
         output
     }
 
-    fn render_json(&self, weather: &Weather) -> String {
-        let json = serde_json::to_string_pretty(weather).unwrap_or_else(|e| {
+    fn render_json(&self, provider: Provider, weather: &Weather) -> String {
+        let report = JsonReport {
+            weather,
+            provider,
+            units: self.config.units,
+        };
+        let json = serde_json::to_string_pretty(&report).unwrap_or_else(|e| {
             self.display_error(&RustormyError::JsonSerializeError(e));
         });
         format!("{json}\n")
@@ -281,25 +293,45 @@ mod tests {
     }
 
     #[test]
-    fn test_render_to_string_full_text_has_seven_lines() {
+    fn test_render_text_full_text_has_seven_lines() {
         let formatter = WeatherFormatter::new(&Config::default());
-        let s = formatter.render_to_string(&sample_weather());
+        let s = formatter.render_text(&sample_weather());
         let line_count = s.lines().count();
         assert_eq!(line_count, 7, "rendered text:\n{s}");
         assert!(
             s.ends_with('\n'),
-            "render_to_string output must end with newline"
+            "render_text output must end with newline"
         );
     }
 
     #[test]
-    fn test_render_to_string_one_line() {
+    fn json_keeps_weather_fields_and_adds_provider_and_units() {
+        for (units, expected) in [(Units::Metric, "metric"), (Units::Imperial, "imperial")] {
+            let mut config = Config::default();
+            config.set_format(FormatterConfig {
+                output_format: OutputFormat::Json,
+                units,
+                ..Default::default()
+            });
+            let weather = sample_weather();
+            let json = WeatherFormatter::new(&config).render_json(Provider::OpenMeteo, &weather);
+
+            let mut report: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let fields = report.as_object_mut().unwrap();
+            assert_eq!(fields.remove("provider").unwrap(), "open_meteo");
+            assert_eq!(fields.remove("units").unwrap(), expected);
+            assert_eq!(report, serde_json::to_value(&weather).unwrap());
+        }
+    }
+
+    #[test]
+    fn test_render_text_one_line() {
         let mut config = Config::default();
         let mut format = config.format().clone();
         format.text_mode = TextMode::OneLine;
         config.set_format(format);
         let formatter = WeatherFormatter::new(&config);
-        let s = formatter.render_to_string(&sample_weather());
+        let s = formatter.render_text(&sample_weather());
         assert_eq!(s.lines().count(), 1, "rendered text:\n{s}");
         assert!(s.ends_with('\n'));
     }

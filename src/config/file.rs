@@ -300,7 +300,7 @@ impl Config {
         if cli.no_footer {
             self.live_mode_footer = false;
         }
-        self.live_mode |= cli.live_mode;
+        self.live_mode = (self.live_mode || cli.live_mode) && !cli.no_live;
         self.use_geocoding_cache &= !cli.no_cache;
         if cli.verbose > 0 {
             self.verbose = cli.verbose;
@@ -327,6 +327,12 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<(), RustormyError> {
+        if self.live_mode && self.format.output_format == OutputFormat::Json {
+            return Err(RustormyError::InvalidConfiguration(
+                "JSON output is not available in live mode: add --no-live, or use -o text",
+            ));
+        }
+
         if self.lat.is_some() != self.lon.is_some() {
             return Err(RustormyError::InvalidConfiguration(
                 "Both lat and lon must be provided",
@@ -603,6 +609,7 @@ impl From<LegacyConfig> for Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser;
     use test_case::test_case;
 
     #[test]
@@ -651,6 +658,37 @@ mod tests {
         config.lat = Some(51.5074);
         config.lon = Some(-0.1278);
         config.validate().unwrap();
+    }
+
+    #[test_case("", &["--live", "-o", "json"], false; "both from cli")]
+    #[test_case("live_mode = true\n[format]\noutput_format = \"json\"", &[], false; "both from file")]
+    #[test_case("live_mode = true", &["-o", "json"], false; "live from file")]
+    #[test_case("[format]\noutput_format = \"json\"", &["--live"], false; "json from file")]
+    #[test_case("live_mode = true", &["-o", "json", "--no-live"], true; "live from file turned off")]
+    #[test_case("[format]\noutput_format = \"json\"", &["--live", "-o", "text"], true; "json from file overridden")]
+    #[test_case("live_mode = true", &[], true; "live text")]
+    #[test_case("", &["-o", "json"], true; "one-shot json")]
+    fn json_and_live_mode_are_exclusive(file: &str, args: &[&str], valid: bool) {
+        let (config, migrated) = Config::parse_config(file).unwrap();
+        assert!(!migrated);
+        let cli = Cli::parse_from(["rustormy", "-c", "London"].iter().chain(args));
+        match config.with_cli(cli) {
+            Ok(config) => {
+                assert!(valid);
+                let json = config.format().output_format == OutputFormat::Json;
+                assert!(!(json && config.live_mode()));
+            }
+            Err(error) => {
+                assert!(!valid, "{error}");
+                assert!(error.to_string().contains("--no-live"), "{error}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_live_conflicts_with_live() {
+        let error = Cli::try_parse_from(["rustormy", "--live", "--no-live"]).unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
     }
 
     #[test]
@@ -1079,6 +1117,7 @@ live_mode_footer = false
             align_right: true,
             no_footer: false,
             live_mode: true,
+            no_live: false,
             live_mode_interval: Some(600),
             no_cache: true,
             verbose: 3,
@@ -1121,6 +1160,7 @@ live_mode_footer = false
             align_right: false,
             no_footer: false,
             live_mode: false,
+            no_live: false,
             live_mode_interval: None,
             no_cache: false,
             verbose: 0,

@@ -145,6 +145,9 @@ stays on screen and the footer adds `(stale)`. Set `live_mode_footer = false` (o
 command line) to hide the footer. This also hides the `(stale)` marker, so an outdated reading looks the same as
 a fresh one.
 
+Live mode can't print JSON, so rustormy stops with an error if you combine it with `output_format = "json"` or
+`-o json`. If the config file has `live_mode = true`, add `--no-live` to get JSON.
+
 ```toml
 live_mode = false
 live_mode_interval = 300
@@ -306,6 +309,8 @@ Options:
           Align labels to the right in text output
   -l, --live
           Live mode - continuously update weather data every 5 minutes (or specified interval)
+      --no-live
+          Turn off live mode set in the config file
   -i, --interval <LIVE_MODE_INTERVAL>
           Live mode update interval in seconds (default: 300)
       --no-footer
@@ -331,6 +336,18 @@ Options:
 ![Compact and one-line modes](.github/assets/compact.png)
 ![Night mode icons](.github/assets/night.png)
 ![JSON output: `rustormy -c Ajax -o json`](.github/assets/json.png)
+
+### JSON output
+
+With `-o json`, rustormy prints one JSON document to stdout. Logs go to stderr. If rustormy can't get the
+weather, it prints `{"error": "..."}` to stderr and exits with code 1.
+
+The `provider` field is the provider that returned the weather, which can be a fallback. The `units` field is `metric`
+(°C, m/s, mm, hPa) or `imperial` (°F, mph, inches, inHg).
+
+```sh
+rustormy -c London -o json | jq '{temperature, provider, units}'
+```
 
 ### Diagnostic output
 

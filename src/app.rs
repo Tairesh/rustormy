@@ -54,6 +54,11 @@ impl App {
     }
 
     pub fn fetch_with_fallback(&self) -> Result<Weather, RustormyError> {
+        self.fetch_with_provider().map(|(_, weather)| weather)
+    }
+
+    /// The weather and the provider it came from
+    fn fetch_with_provider(&self) -> Result<(Provider, Weather), RustormyError> {
         self.fetch_with(|p| GetWeatherProvider::new(p).get_weather(&self.client, &self.config))
     }
 
@@ -61,13 +66,13 @@ impl App {
     fn fetch_with(
         &self,
         mut fetch: impl FnMut(Provider) -> Result<Weather, RustormyError>,
-    ) -> Result<Weather, RustormyError> {
+    ) -> Result<(Provider, Weather), RustormyError> {
         let mut attempts = Vec::new();
         for &p in self.config.providers() {
             match self.config.api_keys().validate(p).and_then(|()| fetch(p)) {
                 Ok(mut weather) => {
                     enrich(&mut weather, &self.client, &self.config);
-                    return Ok(weather);
+                    return Ok((p, weather));
                 }
                 Err(
                     error @ (RustormyError::ApiReturnedError(_)
@@ -100,8 +105,8 @@ impl App {
             return;
         }
 
-        match self.fetch_with_fallback() {
-            Ok(weather) => self.formatter.display(&weather),
+        match self.fetch_with_provider() {
+            Ok((provider, weather)) => self.formatter.display(provider, &weather),
             Err(error) => self.formatter.display_error(&error),
         }
     }
@@ -164,7 +169,7 @@ mod tests {
         };
 
         for expected in ["primary", "fallback", "primary recovered"] {
-            assert_eq!(app.fetch_with(&mut fetch).unwrap().description, expected);
+            assert_eq!(app.fetch_with(&mut fetch).unwrap().1.description, expected);
         }
         assert_eq!(
             app.fetch_with(&mut fetch).unwrap_err().to_string(),
@@ -173,7 +178,7 @@ mod tests {
              \n  Yr: API returned an error: fallback down"
         );
         assert_eq!(
-            app.fetch_with(&mut fetch).unwrap().description,
+            app.fetch_with(&mut fetch).unwrap().1.description,
             "primary recovered again"
         );
         assert!(responses.is_empty());
@@ -185,7 +190,7 @@ mod tests {
         let providers = [Provider::Yr, Provider::OpenMeteo, Provider::WeatherApi];
         let app = app(&providers);
         let mut attempts = Vec::new();
-        let weather = app
+        let (used, weather) = app
             .fetch_with(|provider| {
                 attempts.push(provider);
                 if provider == Provider::Yr {
@@ -199,6 +204,7 @@ mod tests {
             })
             .unwrap();
         assert_eq!(attempts, providers[..2]);
+        assert_eq!(used, Provider::OpenMeteo);
         assert_eq!(weather.description, "fallback");
         assert!(
             weather.is_day.is_some(),
@@ -230,7 +236,7 @@ mod tests {
         ] {
             let app = app(&[Provider::OpenMeteo, Provider::Yr]);
             let mut error = Some(error);
-            let weather = app
+            let (_, weather) = app
                 .fetch_with(|_| error.take().map_or_else(|| Ok(reading("fallback")), Err))
                 .unwrap();
             assert_eq!(weather.description, "fallback");
@@ -693,6 +699,49 @@ mod tests {
         }
     }
 
+    /// A child process, because the log level is set once per process and stdout must be the real one.
+    #[test]
+    fn json_output_is_one_document_at_any_verbosity() {
+        const NAME: &str = "app::tests::json_output_is_one_document_at_any_verbosity";
+        const LEVEL_VAR: &str = "RUSTORMY_TEST_JSON_LOG_LEVEL";
+        const MARKER: &str = "=== JSON ===";
+
+        if let Ok(level) = std::env::var(LEVEL_VAR) {
+            crate::logging::init(level.parse().unwrap(), true);
+            let server = MockServer::start(&[
+                ("503 Service Unavailable", ""),
+                (OK, fixture!("open_meteo_weather_response")),
+            ]);
+            let args = [COORDINATES, &["-o", "json", "--colors"]].concat();
+            let app = mock_app(&server, &[Provider::Yr, Provider::OpenMeteo], &args);
+            println!("{MARKER}");
+            app.run();
+            println!("{MARKER}");
+            return;
+        }
+
+        for level in ["0", "1", "2", "3"] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env(LEVEL_VAR, level)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "level {level}: {stdout}{stderr}");
+
+            let json = stdout.split(MARKER).nth(1).unwrap();
+            let report: serde_json::Value = serde_json::from_str(json)
+                .unwrap_or_else(|error| panic!("level {level}: {error}: {json}"));
+            assert_eq!(report["provider"], "open_meteo");
+            assert_eq!(
+                stderr.contains("Provider Yr failed"),
+                level != "0",
+                "level {level}: {stderr}"
+            );
+        }
+    }
+
     #[test]
     fn openuv_failure_keeps_weather_output() {
         for response in [
@@ -718,7 +767,7 @@ mod tests {
                 &["open_meteo_geocoding", "open_meteo_weather", "open_uv"],
             );
             assert_eq!(weather.uv_index, None);
-            let output = app.formatter.render_to_string(&weather);
+            let output = app.formatter.render_text(&weather);
             for expected in ["Mostly clear", "24.2", "67%"] {
                 assert!(output.contains(expected), "{response:?}: {output}");
             }

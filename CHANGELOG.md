@@ -6,6 +6,16 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Add `provider` and `units` fields to JSON output.
+- Add `--no-live` option to turn off live mode set in the config file.
+
+### Changed
+
+- rustormy no longer starts in live mode with JSON output. It used to mix the JSON with terminal control sequences. If
+  your config file has `live_mode = true`, run `rustormy -o json --no-live` to get JSON.
+
 ### Fixed
 
 - With `--units imperial`, OpenWeatherMap precipitation is converted to inches. rustormy used to show the value in

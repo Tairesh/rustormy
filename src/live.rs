@@ -60,7 +60,7 @@ pub fn render(
         terminal::Clear(terminal::ClearType::All),
         cursor::MoveTo(0, 0),
     )?;
-    let body = formatter.render_to_string(weather);
+    let body = formatter.render_text(weather);
     write_payload(stdout, &body)?;
     if show_footer {
         let footer = format_footer(timestamp, use_colors, stale);
